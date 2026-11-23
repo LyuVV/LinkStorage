@@ -1,0 +1,1636 @@
+'use strict';
+
+const PEOPLE_FILTERS = [
+  ['lastName', 'Last name', 'text', '', '👤'],
+  ['firstName', 'First name', 'text', '', '👤'],
+  ['middleName', 'Middle name', 'text', '', '👤'],
+  ['birthPlace', 'Birth place', 'text', '', '📍'],
+  ['nationality', 'Nationality', 'text', '', '🌍'],
+  ['citizenship', 'Citizenship', 'text', '', '🛂'],
+  ['gender', 'Gender', 'text', '', '🚻'],
+  ['birthDateFrom', 'Born from', 'date', '', '📅'],
+  ['birthDateTo', 'Born to', 'date', '', '📅']
+];
+
+const state = {
+  view: 'search',
+  types: [],
+  tags: [],
+  people: [],
+  topics: [],
+  lists: [],
+  links: [],
+  professionSchemas: {},
+  search: { params: new URLSearchParams({ page: '1', pageSize: '20' }), result: null },
+  peopleSearch: { params: new URLSearchParams({ page: '1', pageSize: '20' }), result: null },
+  peopleFilterFields: [],
+  attributeFilters: [],
+  peopleMode: localStorage.getItem('linkstorage.peopleMode') || 'medium',
+  expandedPersonIds: new Set(),
+  selectedListId: null,
+  listDetail: null,
+  selectedPersonId: null,
+  personDetail: null
+};
+
+const VIEWS = [
+  ['search', '🔍', 'Search links'],
+  ['links', '🔗', 'Links'],
+  ['lists', '📚', 'Reading lists'],
+  ['people', '👥', 'People'],
+  ['taxonomy', '🏷️', 'Taxonomy']
+];
+
+const TAXONOMY = {
+  types: { label: 'Link types', path: '/api/link-types', singular: 'link type' },
+  tags: { label: 'Tags', path: '/api/tags', singular: 'tag' },
+  topics: { label: 'Topics', path: '/api/topics', singular: 'topic' }
+};
+
+const PEOPLE_MODES = [
+  ['list', '📋', 'List'],
+  ['small', '🔲', 'Small cards'],
+  ['medium', '🗂️', 'Medium cards']
+];
+
+const viewEl = document.getElementById('view');
+const navEl = document.getElementById('nav');
+const modalRoot = document.getElementById('modal-root');
+const toastsEl = document.getElementById('toasts');
+
+let clipboardImageHandler = null;
+let imagePreviewUrl = null;
+
+document.addEventListener('paste', event => clipboardImageHandler?.(event));
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+function extractHashtags(text) {
+  const tags = [];
+  const seen = new Set();
+  for (const match of String(text ?? '').matchAll(/(^|[^\p{L}\p{N}_\/])#([\p{L}\p{N}_]{1,50})/gu)) {
+    const tag = match[2];
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(tag);
+    }
+  }
+  return tags;
+}
+
+function entityName(item) {
+  return item.fullName || item.name || '';
+}
+
+function personName(person) {
+  return person.fullName || [person.firstName, person.lastName].filter(Boolean).join(' ');
+}
+
+function personInitials(person) {
+  return [person.firstName, person.lastName]
+    .filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+}
+
+function personAvatar(person, className = 'avatar') {
+  return person.photoPath
+    ? `<img class="${className}" src="${esc(person.photoPath)}" alt="${esc(personName(person))}">`
+    : `<div class="${className}">${esc(personInitials(person))}</div>`;
+}
+
+function personAvatarButton(person, className = 'avatar') {
+  const label = `Open ${personName(person)}`;
+  return `<button type="button" class="avatar-button" data-action="open-person" data-id="${person.id}" title="${esc(label)}" aria-label="${esc(label)}">${personAvatar(person, className)}</button>`;
+}
+
+function capitalize(value) {
+  const text = String(value ?? '');
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+function personAge(person) {
+  if (!person.birthDate) {
+    return null;
+  }
+  const birth = new Date(`${person.birthDate}T00:00:00`);
+  if (Number.isNaN(birth.getTime())) {
+    return null;
+  }
+  const end = person.deathDate
+    ? new Date(`${person.deathDate}T00:00:00`)
+    : new Date();
+  let age = end.getFullYear() - birth.getFullYear();
+  const monthDelta = end.getMonth() - birth.getMonth();
+  if (monthDelta < 0 || (monthDelta === 0 && end.getDate() < birth.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : null;
+}
+
+function personLinksFor(personId) {
+  return state.links.filter(link => link.people.some(person => person.id === personId));
+}
+
+function formatDate(value) {
+  if (!value) {
+    return '—';
+  }
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? esc(value) : date.toLocaleDateString();
+}
+
+function formatMeasure(value, unit) {
+  return value == null ? '—' : `${value} ${unit}`;
+}
+
+function numberOrNull(value) {
+  const text = String(value ?? '').trim();
+  return text === '' ? null : Number(text);
+}
+
+function dateOrNull(value) {
+  const text = String(value ?? '').trim();
+  return text === '' ? null : text;
+}
+
+async function api(path, options = {}) {
+  const init = { method: options.method || 'GET', headers: {} };
+  if (options.form) {
+    init.body = options.form;
+  } else if (options.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(options.body);
+  }
+
+  const response = await fetch(path, init);
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const data = await response.json();
+      message = data.error || data.title || message;
+    } catch (_) {
+      // Keep the status-based message.
+    }
+    throw new Error(message);
+  }
+
+  return response.status === 204 ? null : response.json();
+}
+
+function toast(message, kind = 'info') {
+  const node = document.createElement('div');
+  node.className = `toast ${kind}`;
+  node.textContent = message;
+  toastsEl.append(node);
+  setTimeout(() => node.remove(), 3600);
+}
+
+function renderNav() {
+  navEl.innerHTML = VIEWS.map(([id, icon, label]) =>
+    `<button type="button" data-action="nav" data-view="${id}" class="${state.view === id ? 'active' : ''}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`
+  ).join('');
+}
+
+async function loadAll() {
+  const [types, tags, people, topics, lists, links, professionSchemas] = await Promise.all([
+    api('/api/link-types'),
+    api('/api/tags'),
+    api('/api/people'),
+    api('/api/topics'),
+    api('/api/reading-lists'),
+    api('/api/links'),
+    api('/api/professions')
+  ]);
+  Object.assign(state, { types, tags, people, topics, lists, links, professionSchemas });
+  if (!state.lists.some(list => list.id === state.selectedListId)) {
+    state.selectedListId = state.lists.length ? state.lists[0].id : null;
+    state.listDetail = null;
+  }
+}
+
+async function loadListDetail(id) {
+  state.listDetail = id ? await api(`/api/reading-lists/${id}`) : null;
+}
+
+async function runSearch(renderAfter = true) {
+  state.search.result = await api(`/api/search?${state.search.params.toString()}`);
+  if (renderAfter) {
+    render();
+  }
+}
+
+async function runPeopleSearch(renderAfter = true) {
+  state.peopleSearch.result = await api(`/api/people/search?${state.peopleSearch.params.toString()}`);
+  if (renderAfter) {
+    render();
+  }
+}
+
+async function loadPersonDetail(id) {
+  state.selectedPersonId = id;
+  const [person, links] = await Promise.all([
+    api(`/api/people/${id}`),
+    api(`/api/people/${id}/links`)
+  ]);
+  state.personDetail = { person, links };
+}
+
+async function refresh() {
+  await loadAll();
+  if (state.selectedListId) {
+    await loadListDetail(state.selectedListId);
+  }
+  if (state.view === 'search') {
+    await runSearch(false);
+  }
+  if (state.view === 'people') {
+    await runPeopleSearch(false);
+    if (state.selectedPersonId) {
+      await loadPersonDetail(state.selectedPersonId);
+    }
+  }
+  render();
+}
+
+function render() {
+  renderNav();
+  switch (state.view) {
+    case 'links': renderLinks(); break;
+    case 'lists': renderLists(); break;
+    case 'people': renderPeople(); break;
+    case 'taxonomy': renderTaxonomy(); break;
+    default: renderSearch();
+  }
+}
+
+function paramIds(name, params = state.search.params) {
+  return (params.get(name) || '').split(',').filter(Boolean).map(Number);
+}
+
+function checkboxGroup(name, label, items, selected = []) {
+  const selectedSet = new Set(selected.map(String));
+  const icons = { tagIds: '🏷️', personIds: '👥', linkTypeIds: '🔤', topicIds: '💬' };
+  const icon = icons[name] || '🔎';
+  const rows = items.length
+    ? items.map(item => `<label class="checkbox-row"><input type="checkbox" name="${name}" value="${item.id}" ${selectedSet.has(String(item.id)) ? 'checked' : ''}> ${esc(entityName(item))}</label>`).join('')
+    : '<div class="checkbox-row">None available</div>';
+  return `<details class="filter-group">
+    <summary class="${selected.length ? 'selected' : ''}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)} ${esc(label)}${selected.length ? ` (${selected.length})` : ''}</summary>
+    <div class="checkbox-scroll">${rows}</div>
+  </details>`;
+}
+
+function badge(text, className = '') {
+  return `<span class="badge ${className}">${esc(text)}</span>`;
+}
+
+function uiIcon(glyph) {
+  return `<span class="ui-icon" aria-hidden="true">${glyph}</span>`;
+}
+
+function iconButton(action, icon, label, extra = '', className = 'btn small ghost') {
+  return `<button type="button" class="${className}" data-action="${action}" ${extra} title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`;
+}
+
+function submitButton(icon, label, className = 'btn primary') {
+  return `<button type="submit" class="${className}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`;
+}
+
+function roleButton(role, icon, label, extra = '', className = 'btn small ghost') {
+  return `<button type="button" class="${className}" data-role="${role}" ${extra} title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`;
+}
+
+function tagBadge(tag, scope = 'links') {
+  const params = scope === 'people' ? state.peopleSearch.params : state.search.params;
+  const active = paramIds('tagIds', params).includes(tag.id);
+  const label = `Filter by tag ${tag.name}`;
+  return `<button type="button" class="badge badge-button ${active ? 'active' : ''}" data-action="filter-tag" data-scope="${scope}" data-id="${tag.id}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon('🏷️')} #${esc(tag.name)}</button>`;
+}
+
+function personBadge(person) {
+  const active = paramIds('personIds').includes(person.id);
+  const label = `Filter by person ${personName(person)}`;
+  return `<button type="button" class="badge badge-button ${active ? 'active' : ''}" data-action="filter-person" data-id="${person.id}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon('👤')} ${esc(personName(person))}</button>`;
+}
+
+function linkCard(link) {
+  const score = link.score == null ? '' : badge(`score ${link.score.toFixed(2)}`, 'score');
+  const listOptions = state.lists.length
+    ? state.lists.map(list => `<option value="${list.id}">${esc(list.name)}</option>`).join('')
+    : '<option value="">No lists yet</option>';
+
+  const image = link.imagePath
+    ? `<img class="link-image" src="${esc(link.imagePath)}" alt="" loading="lazy">`
+    : '';
+
+  return `<article class="card">
+    <div class="card-head ${image ? 'with-image' : ''}">
+      ${image}
+      <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)}</a>
+      ${score}
+    </div>
+    <div class="url">${esc(link.url)}</div>
+    ${link.description ? `<p>${esc(link.description)}</p>` : ''}
+    <div class="badges">
+      ${badge(link.linkTypeName, 'type')}
+      ${link.language ? badge(link.language, 'language') : ''}
+      ${link.tags.map(tagBadge).join('')}
+      ${link.topics.map(topic => badge(topic.name)).join('')}
+      ${link.people.map(personBadge).join('')}
+    </div>
+    <div class="card-actions">
+      ${iconButton('edit-link', '✏️', 'Edit link', `data-id="${link.id}"`)}
+      ${iconButton('delete-link', '🗑️', 'Delete link', `data-id="${link.id}"`, 'btn small danger')}
+      <select data-role="add-to-list" title="Reading list" aria-label="Reading list">${listOptions}</select>
+      ${iconButton('add-link-to-list', '📥', 'Add link to list', `data-id="${link.id}"`, 'btn small')}
+    </div>
+  </article>`;
+}
+
+function renderSearch() {
+  const result = state.search.result;
+  const status = state.search.params.get('readStatus') || 'all';
+  const readingListId = state.search.params.get('readingListId') || '';
+
+  viewEl.innerHTML = `
+    <div class="view-head"><div><h2>Search links</h2><p>Ranked full-text search with faceted filters.</p></div></div>
+    <section class="panel">
+      <form id="search-form" class="search-form">
+        <div class="field grow"><label for="q">Query</label><input id="q" name="q" type="text" placeholder="Type to search titles and descriptions" value="${esc(state.search.params.get('q') || '')}"></div>
+        ${checkboxGroup('tagIds', 'Tags', state.tags, paramIds('tagIds'))}
+        ${checkboxGroup('personIds', 'People', state.people, paramIds('personIds'))}
+        ${checkboxGroup('linkTypeIds', 'Types', state.types, paramIds('linkTypeIds'))}
+        ${checkboxGroup('topicIds', 'Topics', state.topics, paramIds('topicIds'))}
+        <div class="field"><label for="readingListId">Reading list</label>
+          <select id="readingListId" name="readingListId">
+            <option value="">Any list</option>
+            ${state.lists.map(list => `<option value="${list.id}" ${String(list.id) === readingListId ? 'selected' : ''}>${esc(list.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label for="readStatus">Status</label>
+          <select id="readStatus" name="readStatus">
+            <option value="all" ${status === 'all' ? 'selected' : ''}>Any</option>
+            <option value="read" ${status === 'read' ? 'selected' : ''}>Read</option>
+            <option value="unread" ${status === 'unread' ? 'selected' : ''}>Unread</option>
+          </select>
+        </div>
+        ${submitButton('🔍', 'Search links')}
+        ${iconButton('clear-search', '🧹', 'Clear search filters', '', 'btn ghost')}
+      </form>
+    </section>
+    <div>${renderResults(result)}</div>`;
+}
+
+function renderResults(result) {
+  if (!result) {
+    return '<div class="empty">Loading…</div>';
+  }
+  if (!result.items.length) {
+    return '<div class="empty">No links found. Try another query or clear the filters.</div>';
+  }
+
+  const from = (result.page - 1) * result.pageSize + 1;
+  const to = Math.min(result.page * result.pageSize, result.total);
+  return `<div class="results">${result.items.map(linkCard).join('')}</div>
+    <div class="pager">
+      ${iconButton('page', '⬅️', 'Previous page', `data-page="${result.page - 1}" ${result.page <= 1 ? 'disabled' : ''}`, 'btn small')}
+      <span>${from}–${to} of ${result.total}</span>
+      ${iconButton('page', '➡️', 'Next page', `data-page="${result.page + 1}" ${to >= result.total ? 'disabled' : ''}`, 'btn small')}
+    </div>`;
+}
+
+function renderLinks() {
+  viewEl.innerHTML = `
+    <div class="view-head">
+      <div><h2>Links</h2><p>${state.links.length} stored link${state.links.length === 1 ? '' : 's'}.</p></div>
+      <div class="head-actions">${iconButton('new-link', '➕', 'New link', '', 'btn primary')}</div>
+    </div>
+    <div class="results">${state.links.length
+      ? state.links.map(linkCard).join('')
+      : '<div class="empty">No links yet. Add your first link to get started.</div>'}</div>`;
+}
+
+function renderLists() {
+  const rows = state.lists.map(list => {
+    const percent = list.linkCount ? Math.round(list.readCount / list.linkCount * 100) : 0;
+    const label = `Select reading list ${list.name}`;
+    return `<button type="button" class="list-row ${list.id === state.selectedListId ? 'active' : ''}" data-action="select-list" data-id="${list.id}" title="${esc(label)}" aria-label="${esc(label)}">
+      <span style="min-width:0;flex:1">
+        <strong>${uiIcon('📚')} ${esc(list.name)}</strong>
+        <small>${list.readCount}/${list.linkCount} read · ${list.unreadCount} unread</small>
+        <span class="progress"><span style="width:${percent}%"></span></span>
+      </span>
+      <span class="badge">${percent}%</span>
+    </button>`;
+  }).join('');
+
+  viewEl.innerHTML = `
+    <div class="view-head">
+      <div><h2>Reading lists</h2><p>Track what you plan to read and what you have finished.</p></div>
+      <div class="head-actions">${iconButton('new-list', '➕', 'New reading list', '', 'btn primary')}</div>
+    </div>
+    <div class="split">
+      <div class="stack">${rows || '<div class="empty">No reading lists yet.</div>'}</div>
+      <div>${state.listDetail ? renderListDetail(state.listDetail) : '<div class="panel empty">Select a reading list to see its items.</div>'}</div>
+    </div>`;
+}
+
+function renderListDetail(list) {
+  const percent = list.linkCount ? Math.round(list.readCount / list.linkCount * 100) : 0;
+  const available = state.links.filter(link => !list.items.some(item => item.link.id === link.id));
+  const items = list.items.map(item => `
+    <div class="item ${item.isRead ? 'is-read' : ''}">
+      <input type="checkbox" data-action="toggle-read" data-list-id="${list.id}" data-link-id="${item.link.id}" ${item.isRead ? 'checked' : ''} title="Mark as read" aria-label="Mark ${esc(item.link.title)} as read">
+      <div class="item-body">
+        <a href="${esc(item.link.url)}" target="_blank" rel="noopener noreferrer">${esc(item.link.title)}</a>
+        <div class="badges">
+          ${badge(item.link.linkTypeName, 'type')}
+          ${badge(item.isRead ? 'Read' : 'Unread', item.isRead ? 'read' : 'unread')}
+          ${badge(`#${item.sortOrder}`)}
+        </div>
+      </div>
+      ${iconButton('remove-item', '🗑️', 'Remove link from list', `data-list-id="${list.id}" data-link-id="${item.link.id}"`, 'btn small danger')}
+    </div>`).join('');
+
+  return `<section class="panel">
+    <div class="view-head">
+      <div><h3>${esc(list.name)}</h3><p>${esc(list.description || 'No description')} · ${list.readCount}/${list.linkCount} read</p></div>
+      <div class="head-actions">
+        ${iconButton('mark-all', '✅', 'Mark all as read', `data-id="${list.id}"`, 'btn small')}
+        ${iconButton('reset-list', '♻️', 'Reset reading progress', `data-id="${list.id}"`, 'btn small')}
+        ${iconButton('edit-list', '✏️', 'Edit reading list', `data-id="${list.id}"`, 'btn small')}
+        ${iconButton('delete-list', '🗑️', 'Delete reading list', `data-id="${list.id}"`, 'btn small danger')}
+      </div>
+    </div>
+    <div class="progress"><span style="width:${percent}%"></span></div>
+    <div class="inline-form" style="margin-top:16px">
+      <select id="add-link-select" title="Link to add" aria-label="Link to add">
+        ${available.length
+          ? available.map(link => `<option value="${link.id}">${esc(link.title)}</option>`).join('')
+          : '<option value="">No available links</option>'}
+      </select>
+      ${iconButton('add-link-to-selected-list', '➕', 'Add link to list', `data-id="${list.id}" ${available.length ? '' : 'disabled'}`, 'btn')}
+    </div>
+    <div style="margin-top:12px">${items || '<div class="empty">This list has no links yet.</div>'}</div>
+  </section>`;
+}
+
+function personActions(person) {
+  return `${iconButton('edit-person', '✏️', 'Edit person', `data-id="${person.id}"`)}
+    ${iconButton('delete-person', '🗑️', 'Delete person', `data-id="${person.id}"`, 'btn small danger')}`;
+}
+
+function checkedIds(form, name) {
+  return Array.from(form.querySelectorAll(`input[name="${name}"]:checked`)).map(input => input.value);
+}
+
+function attributeOptionsFor(profession) {
+  const schema = state.professionSchemas[String(profession || '').trim()];
+  return Array.isArray(schema) ? schema : schema?.required || [];
+}
+
+function readAttributeFilters(form, includeEmpty = false) {
+  const items = state.attributeFilters.map((_, index) => {
+    const field = name => String(form.elements[`filter-${name}-${index}`]?.value || '').trim();
+    const min = numberOrNull(field('min'));
+    const max = numberOrNull(field('max'));
+    return {
+      profession: field('profession'),
+      attribute: field('attribute'),
+      value: field('value'),
+      min: Number.isFinite(min) ? min : null,
+      max: Number.isFinite(max) ? max : null
+    };
+  });
+  return includeEmpty
+    ? items
+    : items.filter(item => item.profession || item.attribute || item.value || item.min !== null || item.max !== null);
+}
+
+function syncAttributeFilters(form) {
+  state.attributeFilters = readAttributeFilters(form, true);
+}
+
+function renderAttributeFilters() {
+  return state.attributeFilters.map((filter, index) => `
+    <div class="attribute-filter" data-index="${index}">
+      <div class="field"><label>Profession</label>
+        <input name="filter-profession-${index}" list="profession-options" data-role="attribute-profession" value="${esc(filter.profession)}" placeholder="e.g. driver" title="Profession" aria-label="Profession">
+      </div>
+      <div class="field"><label>Attribute name</label>
+        <input name="filter-attribute-${index}" list="attribute-options-${index}" value="${esc(filter.attribute)}" placeholder="e.g. driving_license" title="Attribute name" aria-label="Attribute name">
+        <datalist id="attribute-options-${index}">
+          ${attributeOptionsFor(filter.profession).map(attribute => `<option value="${esc(attribute)}"></option>`).join('')}
+        </datalist>
+      </div>
+      <div class="field"><label>Attribute value</label>
+        <input name="filter-value-${index}" value="${esc(filter.value)}" placeholder="e.g. A2" title="Attribute value" aria-label="Attribute value">
+      </div>
+      <div class="field"><label>Min</label>
+        <input name="filter-min-${index}" type="number" step="any" value="${esc(filter.min)}" placeholder="170" title="Minimum value" aria-label="Minimum value">
+      </div>
+      <div class="field"><label>Max</label>
+        <input name="filter-max-${index}" type="number" step="any" value="${esc(filter.max)}" placeholder="175" title="Maximum value" aria-label="Maximum value">
+      </div>
+      ${iconButton('remove-attribute-filter', '🗑️', 'Remove attribute filter', `data-index="${index}"`)}
+    </div>`).join('') || '<p class="hint">No attribute filters yet. Add one to filter by profession attributes.</p>';
+}
+
+function readPeopleForm(form) {
+  const params = new URLSearchParams();
+  const query = form.elements.q?.value.trim();
+  if (query) {
+    params.set('q', query);
+  }
+  const tagIds = checkedIds(form, 'tagIds');
+  if (tagIds.length) {
+    params.set('tagIds', tagIds.join(','));
+  }
+  for (const name of state.peopleFilterFields) {
+    const value = form.elements[name]?.value.trim();
+    if (value) {
+      params.set(name, value);
+    }
+  }
+  const filters = readAttributeFilters(form);
+  if (filters.length) {
+    params.set('filters', JSON.stringify(filters));
+  }
+  params.set('page', '1');
+  params.set('pageSize', '20');
+  syncAttributeFilters(form);
+  return params;
+}
+
+function renderPeopleFilterFields(params) {
+  return state.peopleFilterFields.map(key => {
+    const config = PEOPLE_FILTERS.find(filter => filter[0] === key);
+    if (!config) {
+      return '';
+    }
+    const [, label, type, placeholder, icon] = config;
+    const step = type === 'number' ? ' step="any"' : '';
+    const removeLabel = `Remove ${label} filter`;
+    return `<div class="field dynamic-filter" data-filter="${key}">
+      <label>${icon} ${esc(label)}</label>
+      <span class="dynamic-filter-controls">
+        <input name="${key}" type="${type}"${step} placeholder="${esc(placeholder)}" value="${esc(params.get(key) || '')}" title="${esc(label)}" aria-label="${esc(label)}">
+        ${iconButton('remove-people-filter', '🗑️', removeLabel, `data-filter="${key}"`)}
+      </span>
+    </div>`;
+  }).join('');
+}
+
+function renderPeople() {
+  if (state.selectedPersonId && state.personDetail) {
+    renderPersonDetail(state.personDetail);
+    return;
+  }
+
+  const result = state.peopleSearch.result;
+  const params = state.peopleSearch.params;
+  const value = name => esc(params.get(name) || '');
+
+  viewEl.innerHTML = `
+    <div class="view-head">
+      <div><h2>People</h2><p>${result ? result.total : 0} people · search by name, profession attributes and tags.</p></div>
+      <div class="head-actions">
+        <div class="segmented" role="group" aria-label="Display mode">
+          ${PEOPLE_MODES.map(([id, icon, label]) => `<button type="button" data-action="people-mode" data-mode="${id}" class="${state.peopleMode === id ? 'active' : ''}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`).join('')}
+        </div>
+        ${iconButton('new-person', '➕', 'New person', '', 'btn primary')}
+      </div>
+    </div>
+    <section class="panel">
+      <form id="people-search-form" class="search-form people-search-form">
+        <div class="field grow"><label for="people-q">Query</label><input id="people-q" name="q" type="text" placeholder="Name, place, gender or bio" value="${value('q')}"></div>
+        ${checkboxGroup('tagIds', 'Tags', state.tags, paramIds('tagIds', params))}
+        <div class="attribute-filters" data-role="attribute-filters">
+          <div class="field-head">
+            <label>Attribute filters</label>
+            ${iconButton('add-attribute-filter', '➕', 'Add attribute filter', '', 'btn small')}
+          </div>
+          <datalist id="profession-options">
+            ${Object.keys(state.professionSchemas).map(profession => `<option value="${esc(profession)}"></option>`).join('')}
+          </datalist>
+          ${renderAttributeFilters()}
+        </div>
+        <div id="people-extra-filters" class="dynamic-filters">${renderPeopleFilterFields(params)}</div>
+        <div class="filter-add">
+          ${iconButton('toggle-people-filter-menu', '➕', 'Add filter field', 'aria-expanded="false"', 'btn')}
+          <div class="filter-menu" data-role="people-filter-menu" hidden>
+            ${PEOPLE_FILTERS
+              .filter(([key]) => !state.peopleFilterFields.includes(key))
+              .map(([key, label, , , icon]) => `<button type="button" data-action="add-people-filter" data-filter="${key}" title="Add ${esc(label)} filter" aria-label="Add ${esc(label)} filter">${uiIcon(icon)} ${esc(label)}</button>`)
+              .join('') || '<span class="filter-menu-empty">All filters added</span>'}
+          </div>
+        </div>
+        ${submitButton('🔍', 'Search people')}
+        ${iconButton('clear-people-search', '🧹', 'Clear people filters', '', 'btn ghost')}
+      </form>
+    </section>
+    <div>${renderPeopleResults(result)}</div>`;
+}
+
+function renderPeopleResults(result) {
+  if (!result) {
+    return '<div class="empty">Loading…</div>';
+  }
+  if (!result.items.length) {
+    return '<div class="empty">No people found. Try another query or clear the filters.</div>';
+  }
+
+  const from = (result.page - 1) * result.pageSize + 1;
+  const to = Math.min(result.page * result.pageSize, result.total);
+  const container = state.peopleMode === 'list' ? 'people-list' : `people-grid ${state.peopleMode}`;
+  return `<div class="${container}">${result.items.map(renderPersonCard).join('')}</div>
+    <div class="pager">
+      ${iconButton('people-page', '⬅️', 'Previous page', `data-page="${result.page - 1}" ${result.page <= 1 ? 'disabled' : ''}`, 'btn small')}
+      <span>${from}–${to} of ${result.total}</span>
+      ${iconButton('people-page', '➡️', 'Next page', `data-page="${result.page + 1}" ${to >= result.total ? 'disabled' : ''}`, 'btn small')}
+    </div>`;
+}
+
+function professionNames(person) {
+  return Object.keys(person.professions || {}).map(name => name.charAt(0).toUpperCase() + name.slice(1));
+}
+
+function renderPersonCard(person) {
+  const id = person.id;
+  const name = personName(person);
+  const links = personLinksFor(id);
+  const expanded = state.expandedPersonIds.has(id);
+  const professions = professionNames(person);
+  const age = personAge(person);
+  const meta = [
+    professions.length
+      ? professions.map(profession => badge(capitalize(profession), 'profession')).join('')
+      : badge('No profession'),
+    badge(person.gender || 'unspecified', 'gender'),
+    age === null ? '' : badge(`${age} y.o.`, 'age'),
+    badge(`${links.length} link${links.length === 1 ? '' : 's'}`, 'links')
+  ].join('');
+  const linkItems = links.length
+    ? `<ul class="person-link-list">${links.map(link => `<li>
+        <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)}</a>
+        <small>${esc(link.linkTypeName)} · ${esc(link.url)}</small>
+      </li>`).join('')}</ul>`
+    : '<p class="hint">No links attached to this person.</p>';
+  const listMode = state.peopleMode === 'list';
+  const linksToggle = iconButton('toggle-person-links', '🔗', `${expanded ? 'Hide' : 'Show'} links (${links.length})`, `data-id="${id}" aria-expanded="${expanded}"`, 'btn small person-links-toggle');
+  const actions = `<div class="card-actions">${personActions(person)}</div>`;
+
+  return `<article class="card person">
+    <div class="person-card-head">
+      ${personAvatarButton(person)}
+      <div class="person-card-body">
+        <button type="button" class="link-button person-card-name" data-action="open-person" data-id="${id}" title="Open ${esc(name)}" aria-label="Open ${esc(name)}">${esc(name)}</button>
+        <div class="badges person-meta">${meta}</div>
+      </div>
+      ${listMode ? `${linksToggle}${actions}` : ''}
+    </div>
+    <div class="badges">${person.tags.map(tag => tagBadge(tag, 'people')).join('')}</div>
+    ${listMode ? '' : linksToggle}
+    <div class="person-links-panel" id="person-links-${id}" ${expanded ? '' : 'hidden'}>${linkItems}</div>
+    ${listMode ? '' : actions}
+  </article>`;
+}
+
+function renderPersonDetail(detail) {
+  const person = detail.person;
+  const name = personName(person);
+  const professions = Object.entries(person.professions || {}).map(([profession, attributes]) => {
+    const details = Object.entries(attributes)
+      .map(([key, value]) => `${esc(key)}: ${esc(value)}`)
+      .join(', ');
+    return `<div class="fact"><small>${esc(profession)}</small><strong>${details || '—'}</strong></div>`;
+  }).join('');
+  const facts = [
+    ['Born', formatDate(person.birthDate)],
+    ['Died', formatDate(person.deathDate)],
+    ['Birth place', person.birthPlace || '—'],
+    ['Nationality', person.nationality || '—'],
+    ['Citizenship', person.citizenship || '—'],
+    ['Gender', person.gender || '—']
+  ].map(([label, fact]) => `<div class="fact"><small>${label}</small><strong>${esc(fact)}</strong></div>`).join('') + professions;
+
+  viewEl.innerHTML = `
+    <div class="view-head">
+      <div><h2>${esc(name)}</h2><p>Person profile and all related links.</p></div>
+      <div class="head-actions">${iconButton('back-people', '⬅️', 'Back to people', '', 'btn')}</div>
+    </div>
+    <section class="panel person-detail">
+      <div class="person-detail-head">
+        ${personAvatar(person, 'avatar large')}
+        <div>
+          <h3>${esc(name)}</h3>
+          <p>${esc(person.bio || 'No bio')}</p>
+          <div class="badges">${person.tags.map(tag => tagBadge(tag, 'people')).join('')}</div>
+        </div>
+      </div>
+      <div class="fact-grid">${facts}</div>
+      <div class="card-actions">
+        ${personActions(person)}
+        ${iconButton('filter-person', '🔍', 'Show person links in search', `data-id="${person.id}"`, 'btn small')}
+      </div>
+    </section>
+    <div class="view-head"><div><h3>Links (${detail.links.length})</h3><p>Everything connected to this person.</p></div></div>
+    <div class="results">${detail.links.length
+      ? detail.links.map(linkCard).join('')
+      : '<div class="empty">No links are attached to this person yet.</div>'}</div>`;
+}
+
+function renderTaxonomy() {
+  const sections = Object.entries(TAXONOMY).map(([kind, config]) => {
+    const items = state[kind].map(item => `
+      <li>
+        <span>${kind === 'tags' ? tagBadge(item) : esc(item.name)}</span>
+        <span>
+          ${iconButton('edit-taxonomy', '✏️', `Edit ${config.singular}`, `data-kind="${kind}" data-id="${item.id}" data-name="${esc(item.name)}"`)}
+          ${iconButton('delete-taxonomy', '🗑️', `Delete ${config.singular}`, `data-kind="${kind}" data-id="${item.id}"`, 'btn small danger')}
+        </span>
+      </li>`).join('');
+    return `<section class="panel">
+      <h3>${esc(config.label)}</h3>
+      <form class="inline-form" data-taxonomy="${kind}">
+        <input name="name" type="text" placeholder="New ${esc(config.singular)}" title="New ${esc(config.singular)}" aria-label="New ${esc(config.singular)}" required maxlength="150">
+        ${submitButton('➕', `Add ${config.singular}`)}
+      </form>
+      <ul class="taxonomy-list">${items || '<li>No entries yet.</li>'}</ul>
+    </section>`;
+  }).join('');
+
+  viewEl.innerHTML = `
+    <div class="view-head"><div><h2>Taxonomy</h2><p>Manage link types, tags and topics.</p></div></div>
+    <div class="taxonomy-grid">${sections}</div>`;
+}
+
+function showModal(title, body, onSubmit, submitLabel = 'Save', submitIcon = '💾') {
+  clipboardImageHandler = null;
+  modalRoot.innerHTML = `<div class="modal-backdrop">
+    <form class="modal" id="modal-form">
+      <h3>${esc(title)}</h3>
+      ${body}
+      <footer>
+        ${iconButton('close-modal', '❌', 'Cancel', '', 'btn')}
+        ${submitButton(submitIcon, submitLabel)}
+      </footer>
+    </form>
+  </div>`;
+
+  const form = document.getElementById('modal-form');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await onSubmit(new FormData(form));
+      closeModal();
+    } catch (error) {
+      toast(error.message, 'error');
+      submit.disabled = false;
+    }
+  });
+  form.querySelector('input, textarea, select')?.focus();
+}
+
+function closeModal() {
+  clipboardImageHandler = null;
+  if (imagePreviewUrl) {
+    URL.revokeObjectURL(imagePreviewUrl);
+    imagePreviewUrl = null;
+  }
+  modalRoot.innerHTML = '';
+}
+
+function linkModal(link) {
+  const editing = Boolean(link);
+  const originalImageUrl = link?.imagePath && /^https?:\/\//i.test(link.imagePath) ? link.imagePath : '';
+  let pastedImage = null;
+
+  showModal(editing ? 'Edit link' : 'New link', `
+    <div class="field"><label>URL</label><input name="url" type="url" required maxlength="2048" value="${esc(link?.url || 'https://')}"></div>
+    <div class="field"><label>Title</label><input name="title" type="text" required maxlength="300" value="${esc(link?.title || '')}"></div>
+    <div class="field"><label>Description</label><textarea name="description" maxlength="4000">${esc(link?.description || '')}</textarea></div>
+    <div class="field"><label>Language (optional)</label><input name="language" type="text" maxlength="50" placeholder="en" value="${esc(link?.language || '')}"></div>
+    <div class="field image-editor">
+      <label>Image</label>
+      ${link?.imagePath ? `<img class="image-preview-current" src="${esc(link.imagePath)}" alt="Current link image">` : ''}
+      <div class="paste-zone" data-role="image-paste-zone" tabindex="0" role="button" title="Paste image from clipboard" aria-label="Paste image from clipboard">${uiIcon('📋')} Click here and press Ctrl+V to paste an image</div>
+      <img data-role="image-preview" class="image-preview" alt="Image preview" hidden>
+      <input name="image" type="file" accept="image/*" title="Image file" aria-label="Image file">
+      <input name="imageUrl" type="url" maxlength="300" placeholder="https://example.com/cover.png" title="Image URL" aria-label="Image URL" value="${esc(originalImageUrl)}">
+      ${link?.imagePath ? `<label class="checkbox-row"><input type="checkbox" name="clearImage"> ${uiIcon('🗑️')} Remove current image</label>` : ''}
+      <p class="hint">Use one source: file, URL, clipboard paste or remove.</p>
+    </div>
+    <p class="hint" id="hashtag-hint"></p>
+    <div class="field"><label>Link type</label><select name="linkTypeId" required>
+      ${state.types.map(type => `<option value="${type.id}" ${link?.linkTypeId === type.id ? 'selected' : ''}>${esc(type.name)}</option>`).join('')}
+    </select></div>
+    ${checkboxGroup('tagIds', 'Tags', state.tags, link?.tags.map(tag => tag.id) || [])}
+    ${checkboxGroup('personIds', 'People', state.people, link?.people.map(person => person.id) || [])}
+    ${checkboxGroup('topicIds', 'Topics', state.topics, link?.topics.map(topic => topic.id) || [])}
+  `, async form => {
+    const image = form.get('image');
+    const imageUrl = String(form.get('imageUrl') || '').trim();
+    const clearImage = Boolean(form.get('clearImage'));
+    const requestedImageUrl = clearImage && imageUrl === originalImageUrl ? '' : imageUrl;
+    const sources = [image?.size > 0, Boolean(requestedImageUrl), Boolean(pastedImage), clearImage].filter(Boolean).length;
+    if (sources > 1) {
+      throw new Error('Choose only one image action: file, URL, clipboard or remove.');
+    }
+    if (requestedImageUrl && !/^https?:\/\//i.test(requestedImageUrl)) {
+      throw new Error('Image URL must start with http:// or https://.');
+    }
+
+    const payload = {
+      url: form.get('url').trim(),
+      title: form.get('title').trim(),
+      description: form.get('description').trim(),
+      language: form.get('language').trim(),
+      linkTypeId: Number(form.get('linkTypeId')),
+      tagIds: form.getAll('tagIds').map(Number),
+      personIds: form.getAll('personIds').map(Number),
+      topicIds: form.getAll('topicIds').map(Number)
+    };
+    const saved = await api(editing ? `/api/links/${link.id}` : '/api/links', {
+      method: editing ? 'PUT' : 'POST',
+      body: payload
+    });
+
+    if (clearImage) {
+      await api(`/api/links/${saved.id}/image`, { method: 'DELETE' });
+    } else if (pastedImage) {
+      const upload = new FormData();
+      upload.append('image', pastedImage, pastedImage.name || 'clipboard.png');
+      await api(`/api/links/${saved.id}/image`, { method: 'POST', form: upload });
+    } else if (image?.size > 0) {
+      const upload = new FormData();
+      upload.append('image', image);
+      await api(`/api/links/${saved.id}/image`, { method: 'POST', form: upload });
+    } else if (requestedImageUrl) {
+      await api(`/api/links/${saved.id}/image-url`, { method: 'POST', body: { url: requestedImageUrl } });
+    }
+
+    await refresh();
+    toast(editing ? 'Link updated.' : 'Link created.', 'success');
+  }, editing ? 'Save changes' : 'Create link', editing ? '💾' : '➕');
+
+  const form = document.getElementById('modal-form');
+  const hint = document.getElementById('hashtag-hint');
+  const updateHint = () => {
+    const tags = extractHashtags(`${form.elements.title.value} ${form.elements.description.value}`);
+    hint.textContent = tags.length
+      ? `Detected tags: ${tags.map(tag => `#${tag}`).join(' ')}`
+      : 'Use #tag in the title or description to add tags automatically.';
+  };
+  form.elements.title.addEventListener('input', updateHint);
+  form.elements.description.addEventListener('input', updateHint);
+  updateHint();
+
+  const zone = form.querySelector('[data-role="image-paste-zone"]');
+  const preview = form.querySelector('[data-role="image-preview"]');
+  zone.addEventListener('click', () => zone.focus());
+
+  clipboardImageHandler = event => {
+    const image = Array.from(event.clipboardData?.files || [])
+      .find(item => item.type.startsWith('image/'));
+    if (!image) {
+      return;
+    }
+    event.preventDefault();
+    pastedImage = image;
+    if (imagePreviewUrl) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    imagePreviewUrl = URL.createObjectURL(image);
+    preview.src = imagePreviewUrl;
+    preview.hidden = false;
+    zone.innerHTML = `${uiIcon('📋')} ${esc(`Pasted image: ${image.name || 'clipboard.png'}`)}`;
+  };
+}
+
+function personModal(person) {
+  const editing = Boolean(person);
+  const value = name => esc(person?.[name] ?? '');
+  const originalPhotoUrl = person?.photoPath && /^https?:\/\//i.test(person.photoPath) ? person.photoPath : '';
+  const professionsDraft = JSON.parse(JSON.stringify(person?.professions || {}));
+  let mode = 'form';
+  let pastedImage = null;
+
+  const requiredFor = profession => {
+    const schema = state.professionSchemas[profession];
+    return Array.isArray(schema) ? schema : schema?.required || [];
+  };
+  const allProfessionNames = () => Array.from(new Set([
+    ...Object.keys(state.professionSchemas),
+    ...Object.keys(professionsDraft)
+  ]));
+
+  showModal(editing ? 'Edit person' : 'New person', `
+    <div class="form-grid">
+      <div class="field"><label>Last name</label><input name="lastName" type="text" required maxlength="100" value="${value('lastName')}"></div>
+      <div class="field"><label>First name</label><input name="firstName" type="text" required maxlength="100" value="${value('firstName')}"></div>
+      <div class="field"><label>Middle name</label><input name="middleName" type="text" maxlength="100" value="${value('middleName')}"></div>
+      <div class="field"><label>Birth date</label><input name="birthDate" type="date" value="${value('birthDate')}"></div>
+      <div class="field"><label>Death date</label><input name="deathDate" type="date" value="${value('deathDate')}"></div>
+      <div class="field"><label>Birth place</label><input name="birthPlace" type="text" maxlength="200" value="${value('birthPlace')}"></div>
+      <div class="field"><label>Nationality</label><input name="nationality" type="text" maxlength="100" value="${value('nationality')}"></div>
+      <div class="field"><label>Citizenship</label><input name="citizenship" type="text" maxlength="100" value="${value('citizenship')}"></div>
+      <div class="field"><label>Gender (required)</label><input name="gender" type="text" list="gender-options" required maxlength="50" value="${value('gender') || 'unspecified'}">
+        <datalist id="gender-options"><option value="female"></option><option value="male"></option><option value="other"></option><option value="unspecified"></option></datalist>
+      </div>
+    </div>
+    <div class="field"><label>Bio</label><textarea name="bio" maxlength="2000">${esc(person?.bio || '')}</textarea></div>
+    <div class="field">
+      <div class="field-head">
+        <label>Professions</label>
+        <div class="segmented" data-role="profession-mode" role="group" aria-label="Profession input mode">
+          <button type="button" data-mode="form" class="active" title="Form mode" aria-label="Form mode">${uiIcon('📝')}</button>
+          <button type="button" data-mode="json" title="Raw JSON mode" aria-label="Raw JSON mode">${uiIcon('🧾')}</button>
+        </div>
+      </div>
+      <div data-role="profession-form" class="profession-form">
+        <div class="inline-form">
+          <select data-role="profession-select" aria-label="Add profession">
+            <option value="">Choose a profession…</option>
+            ${allProfessionNames().map(name => `<option value="${esc(name)}">${esc(capitalize(name))}</option>`).join('')}
+          </select>
+          ${roleButton('add-profession', '➕', 'Add profession', '', 'btn small')}
+        </div>
+        <div data-role="profession-fields" class="profession-fields"></div>
+      </div>
+      <div data-role="profession-json" hidden>
+        <textarea name="professions" data-role="professions-json" rows="6">${esc(JSON.stringify(professionsDraft, null, 2))}</textarea>
+        <p class="hint">Example: {"athlete":{"height":"180","weight":"75","sport":"running"}}</p>
+      </div>
+    </div>
+    <div class="field avatar-editor">
+      <label>Avatar</label>
+      ${person?.photoPath ? `<img class="avatar-preview-current" src="${esc(person.photoPath)}" alt="Current avatar">` : ''}
+      <div class="paste-zone" data-role="avatar-paste-zone" tabindex="0" role="button" title="Paste avatar from clipboard" aria-label="Paste avatar from clipboard">${uiIcon('📋')} Click here and press Ctrl+V to paste an avatar</div>
+      <img data-role="avatar-preview" class="avatar-preview" alt="Avatar preview" hidden>
+      <input name="photo" type="file" accept="image/*" title="Avatar file" aria-label="Avatar file">
+      <input name="photoUrl" type="url" maxlength="300" placeholder="https://example.com/avatar.png" title="Avatar URL" aria-label="Avatar URL" value="${esc(originalPhotoUrl)}">
+      ${person?.photoPath ? `<label class="checkbox-row"><input type="checkbox" name="clearPhoto"> ${uiIcon('🗑️')} Remove current avatar</label>` : ''}
+      <p class="hint">Use one source: file, URL or clipboard paste.</p>
+    </div>
+    ${checkboxGroup('tagIds', 'Tags', state.tags, person?.tags.map(tag => tag.id) || [])}
+  `, async form => {
+    let professions;
+    if (mode === 'json') {
+      try {
+        professions = JSON.parse(String(form.get('professions') || '{}'));
+      } catch {
+        throw new Error('Professions must be a valid JSON object.');
+      }
+      if (!professions || typeof professions !== 'object' || Array.isArray(professions)) {
+        throw new Error('Professions must be a JSON object.');
+      }
+    } else {
+      syncProfessionDraft();
+      professions = professionsDraft;
+    }
+    for (const [profession, attributes] of Object.entries(professions)) {
+      for (const key of requiredFor(profession)) {
+        if (!String(attributes[key] ?? '').trim()) {
+          throw new Error(`${capitalize(profession)} requires ${key}.`);
+        }
+      }
+    }
+    const payload = {
+      lastName: form.get('lastName').trim(),
+      firstName: form.get('firstName').trim(),
+      middleName: form.get('middleName').trim(),
+      birthDate: dateOrNull(form.get('birthDate')),
+      deathDate: dateOrNull(form.get('deathDate')),
+      birthPlace: form.get('birthPlace').trim(),
+      nationality: form.get('nationality').trim(),
+      citizenship: form.get('citizenship').trim(),
+      gender: form.get('gender').trim(),
+      bio: form.get('bio').trim(),
+      professions,
+      tagIds: form.getAll('tagIds').map(Number)
+    };
+    const saved = await api(editing ? `/api/people/${person.id}` : '/api/people', {
+      method: editing ? 'PUT' : 'POST',
+      body: payload
+    });
+
+    const clearAvatar = Boolean(form.get('clearPhoto'));
+    const photo = form.get('photo');
+    const url = String(form.get('photoUrl') || '').trim();
+    const requestedPhotoUrl = clearAvatar && url === originalPhotoUrl ? '' : url;
+    const sources = [photo?.size > 0, Boolean(requestedPhotoUrl), Boolean(pastedImage), clearAvatar].filter(Boolean).length;
+    if (sources > 1) {
+      throw new Error('Choose only one avatar action: file, URL, clipboard or remove.');
+    }
+    if (clearAvatar) {
+      await api(`/api/people/${saved.id}/photo`, { method: 'DELETE' });
+    } else if (pastedImage) {
+      const upload = new FormData();
+      upload.append('photo', pastedImage, pastedImage.name || 'clipboard.png');
+      await api(`/api/people/${saved.id}/photo`, { method: 'POST', form: upload });
+    } else if (photo?.size > 0) {
+      const upload = new FormData();
+      upload.append('photo', photo);
+      await api(`/api/people/${saved.id}/photo`, { method: 'POST', form: upload });
+    } else if (requestedPhotoUrl) {
+      await api(`/api/people/${saved.id}/photo-url`, { method: 'POST', body: { url: requestedPhotoUrl } });
+    }
+
+    await refresh();
+    toast(editing ? 'Person updated.' : 'Person created.', 'success');
+  }, editing ? 'Save changes' : 'Create person', editing ? '💾' : '➕');
+
+  const modal = document.getElementById('modal-form');
+  const professionForm = modal.querySelector('[data-role="profession-form"]');
+  const professionJson = modal.querySelector('[data-role="profession-json"]');
+  const jsonArea = modal.querySelector('[data-role="professions-json"]');
+  const professionFields = modal.querySelector('[data-role="profession-fields"]');
+  const professionSelect = modal.querySelector('[data-role="profession-select"]');
+
+  function syncProfessionDraft() {
+    for (const block of professionFields.querySelectorAll('.profession-block')) {
+      const attributes = {};
+      for (const input of block.querySelectorAll('input[data-attr]')) {
+        attributes[input.dataset.attr] = input.value;
+      }
+      professionsDraft[block.dataset.profession] = attributes;
+    }
+  }
+
+  function updateProfessionOptions() {
+    for (const option of professionSelect.options) {
+      if (option.value) {
+        option.disabled = Boolean(professionsDraft[option.value]);
+      }
+    }
+  }
+
+  function renderProfessionFields() {
+    professionFields.innerHTML = Object.entries(professionsDraft).map(([profession, attributes]) => {
+      const required = requiredFor(profession);
+      const custom = Object.keys(attributes).filter(key => !required.includes(key));
+      return `<div class="profession-block" data-profession="${esc(profession)}">
+        <div class="profession-block-head">
+          <strong>${esc(capitalize(profession))}</strong>
+          ${roleButton('remove-profession', '🗑️', `Remove ${capitalize(profession)}`, `data-profession="${esc(profession)}"`)}
+        </div>
+        <div class="profession-attrs">
+          ${required.map(key => `<div class="field"><small>${esc(key)} (required)</small><input type="text" data-attr="${esc(key)}" title="${esc(key)} (required)" aria-label="${esc(key)} (required)" value="${esc(attributes[key] || '')}"></div>`).join('')}
+          ${custom.map(key => `<div class="field"><small>${esc(key)}</small><span class="dynamic-filter-controls"><input type="text" data-attr="${esc(key)}" title="${esc(key)}" aria-label="${esc(key)}" value="${esc(attributes[key] || '')}">${roleButton('remove-profession-field', '🗑️', `Remove ${key}`, `data-profession="${esc(profession)}" data-attr="${esc(key)}"`)}</span></div>`).join('')}
+        </div>
+        ${roleButton('add-profession-field', '➕', `Add attribute to ${capitalize(profession)}`, `data-profession="${esc(profession)}"`, 'btn small')}
+      </div>`;
+    }).join('') || '<p class="hint">No professions added yet.</p>';
+    updateProfessionOptions();
+  }
+
+  modal.querySelectorAll('[data-role="profession-mode"] button').forEach(button => {
+    button.addEventListener('click', () => {
+      const nextMode = button.dataset.mode;
+      if (nextMode === mode) {
+        return;
+      }
+      if (nextMode === 'json') {
+        syncProfessionDraft();
+        jsonArea.value = JSON.stringify(professionsDraft, null, 2);
+      } else {
+        try {
+          const parsed = JSON.parse(jsonArea.value || '{}');
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('not an object');
+          }
+          for (const key of Object.keys(professionsDraft)) {
+            delete professionsDraft[key];
+          }
+          Object.assign(professionsDraft, parsed);
+        } catch {
+          toast('Professions must be a valid JSON object.', 'error');
+          return;
+        }
+        renderProfessionFields();
+      }
+      mode = nextMode;
+      professionForm.hidden = mode !== 'form';
+      professionJson.hidden = mode !== 'json';
+      modal.querySelectorAll('[data-role="profession-mode"] button').forEach(item =>
+        item.classList.toggle('active', item.dataset.mode === mode));
+    });
+  });
+
+  modal.querySelector('[data-role="add-profession"]').addEventListener('click', () => {
+    const profession = professionSelect.value;
+    if (!profession) {
+      return;
+    }
+    syncProfessionDraft();
+    professionsDraft[profession] = {};
+    for (const key of requiredFor(profession)) {
+      professionsDraft[profession][key] = '';
+    }
+    renderProfessionFields();
+  });
+
+  professionFields.addEventListener('click', event => {
+    const button = event.target.closest('[data-role]');
+    if (!button) {
+      return;
+    }
+    const profession = button.dataset.profession;
+    switch (button.dataset.role) {
+      case 'remove-profession':
+        syncProfessionDraft();
+        delete professionsDraft[profession];
+        renderProfessionFields();
+        break;
+      case 'remove-profession-field':
+        syncProfessionDraft();
+        delete professionsDraft[profession][button.dataset.attr];
+        renderProfessionFields();
+        break;
+      case 'add-profession-field':
+        syncProfessionDraft();
+        button.outerHTML = `<div class="inline-form"><input type="text" data-role="new-attr-name" placeholder="Attribute name" title="Attribute name" aria-label="Attribute name">${roleButton('confirm-add-field', '➕', 'Add attribute', `data-profession="${esc(profession)}"`, 'btn small primary')}${roleButton('cancel-add-field', '❌', 'Cancel', '', 'btn small ghost')}</div>`;
+        break;
+      case 'confirm-add-field': {
+        syncProfessionDraft();
+        const name = button.parentElement.querySelector('[data-role="new-attr-name"]').value.trim();
+        if (!name) {
+          return;
+        }
+        if (professionsDraft[profession][name] !== undefined) {
+          toast('This attribute already exists.', 'error');
+          return;
+        }
+        professionsDraft[profession][name] = '';
+        renderProfessionFields();
+        break;
+      }
+      case 'cancel-add-field':
+        renderProfessionFields();
+        break;
+    }
+  });
+
+  const zone = modal.querySelector('[data-role="avatar-paste-zone"]');
+  const preview = modal.querySelector('[data-role="avatar-preview"]');
+  zone.addEventListener('click', () => zone.focus());
+
+  clipboardImageHandler = event => {
+    const image = Array.from(event.clipboardData?.files || [])
+      .find(item => item.type.startsWith('image/'));
+    if (!image) {
+      return;
+    }
+    event.preventDefault();
+    pastedImage = image;
+    if (imagePreviewUrl) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    imagePreviewUrl = URL.createObjectURL(image);
+    preview.src = imagePreviewUrl;
+    preview.hidden = false;
+    zone.innerHTML = `${uiIcon('📋')} ${esc(`Pasted image: ${image.name || 'clipboard.png'}`)}`;
+  };
+
+  renderProfessionFields();
+}
+
+function readingListModal(list) {
+  const editing = Boolean(list);
+  showModal(editing ? 'Edit reading list' : 'New reading list', `
+    <div class="field"><label>Name</label><input name="name" type="text" required maxlength="150" value="${esc(list?.name || '')}"></div>
+    <div class="field"><label>Description</label><textarea name="description" maxlength="2000">${esc(list?.description || '')}</textarea></div>
+  `, async form => {
+    const payload = { name: form.get('name').trim(), description: form.get('description').trim() };
+    const saved = await api(editing ? `/api/reading-lists/${list.id}` : '/api/reading-lists', {
+      method: editing ? 'PUT' : 'POST',
+      body: payload
+    });
+    state.selectedListId = saved.id;
+    await refresh();
+    toast(editing ? 'List updated.' : 'List created.', 'success');
+  }, editing ? 'Save changes' : 'Create list', editing ? '💾' : '➕');
+}
+
+function taxonomyModal(kind, item) {
+  showModal(`Rename ${TAXONOMY[kind].singular}`, `
+    <div class="field"><label>Name</label><input name="name" type="text" required maxlength="150" value="${esc(item.name)}"></div>
+  `, async form => {
+    await api(`${TAXONOMY[kind].path}/${item.id}`, {
+      method: 'PUT',
+      body: { name: form.get('name').trim() }
+    });
+    await refresh();
+    toast('Renamed.', 'success');
+  });
+}
+
+async function handleClick(event) {
+  const target = event.target.closest('[data-action]');
+  if (!target || target.disabled) {
+    return;
+  }
+  const { action } = target.dataset;
+
+  try {
+    switch (action) {
+      case 'nav':
+        state.view = target.dataset.view;
+        location.hash = state.view;
+        if (state.view === 'lists' && state.lists.length && !state.listDetail) {
+          await loadListDetail(state.selectedListId);
+        }
+        if (state.view === 'people' && !state.peopleSearch.result) {
+          await runPeopleSearch(false);
+        }
+        render();
+        break;
+
+      case 'close-modal':
+        closeModal();
+        break;
+
+      case 'clear-search':
+        state.search.params = new URLSearchParams({ page: '1', pageSize: '20' });
+        await runSearch();
+        break;
+
+      case 'filter-tag': {
+        const id = Number(target.dataset.id);
+        const forPeople = target.dataset.scope === 'people';
+        const params = new URLSearchParams(forPeople ? state.peopleSearch.params : state.search.params);
+        params.set('page', '1');
+        const ids = paramIds('tagIds', params);
+        const next = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+        if (next.length) {
+          params.set('tagIds', next.join(','));
+        } else {
+          params.delete('tagIds');
+        }
+        if (forPeople) {
+          state.peopleSearch.params = params;
+          state.selectedPersonId = null;
+          state.personDetail = null;
+          await runPeopleSearch();
+        } else {
+          state.search.params = params;
+          state.view = 'search';
+          location.hash = 'search';
+          await runSearch();
+        }
+        break;
+      }
+
+      case 'filter-person': {
+        const params = new URLSearchParams({ page: '1', pageSize: '20', personIds: target.dataset.id });
+        state.search.params = params;
+        state.view = 'search';
+        location.hash = 'search';
+        await runSearch();
+        break;
+      }
+
+      case 'people-mode':
+        state.peopleMode = target.dataset.mode;
+        localStorage.setItem('linkstorage.peopleMode', state.peopleMode);
+        render();
+        break;
+
+      case 'clear-people-search':
+        state.peopleSearch.params = new URLSearchParams({ page: '1', pageSize: '20' });
+        state.peopleFilterFields = [];
+        state.attributeFilters = [];
+        await runPeopleSearch();
+        break;
+
+      case 'toggle-people-filter-menu': {
+        const menu = document.querySelector('[data-role="people-filter-menu"]');
+        menu.hidden = !menu.hidden;
+        target.setAttribute('aria-expanded', String(!menu.hidden));
+        break;
+      }
+
+      case 'add-attribute-filter': {
+        syncAttributeFilters(document.getElementById('people-search-form'));
+        state.attributeFilters.push({ profession: '', attribute: '', value: '', min: '', max: '' });
+        render();
+        break;
+      }
+
+      case 'remove-attribute-filter': {
+        syncAttributeFilters(document.getElementById('people-search-form'));
+        state.attributeFilters.splice(Number(target.dataset.index), 1);
+        render();
+        break;
+      }
+
+      case 'add-people-filter': {
+        state.peopleSearch.params = readPeopleForm(document.getElementById('people-search-form'));
+        const key = target.dataset.filter;
+        if (!state.peopleFilterFields.includes(key)) {
+          state.peopleFilterFields.push(key);
+        }
+        render();
+        break;
+      }
+
+      case 'remove-people-filter': {
+        state.peopleSearch.params = readPeopleForm(document.getElementById('people-search-form'));
+        const key = target.dataset.filter;
+        state.peopleFilterFields = state.peopleFilterFields.filter(field => field !== key);
+        state.peopleSearch.params.delete(key);
+        render();
+        break;
+      }
+
+      case 'toggle-person-links': {
+        const id = Number(target.dataset.id);
+        const panel = document.getElementById(`person-links-${id}`);
+        const expanded = !panel.hidden;
+        panel.hidden = expanded;
+        target.setAttribute('aria-expanded', String(!expanded));
+        target.textContent = `${expanded ? 'Show' : 'Hide'} links (${personLinksFor(id).length})`;
+        if (expanded) {
+          state.expandedPersonIds.delete(id);
+        } else {
+          state.expandedPersonIds.add(id);
+        }
+        break;
+      }
+
+      case 'people-page':
+        state.peopleSearch.params.set('page', target.dataset.page);
+        await runPeopleSearch();
+        break;
+
+      case 'open-person':
+        await loadPersonDetail(Number(target.dataset.id));
+        render();
+        break;
+
+      case 'back-people':
+        state.selectedPersonId = null;
+        state.personDetail = null;
+        render();
+        break;
+
+      case 'page':
+        state.search.params.set('page', target.dataset.page);
+        await runSearch();
+        break;
+
+      case 'new-link':
+        linkModal(null);
+        break;
+
+      case 'edit-link':
+        linkModal(await api(`/api/links/${target.dataset.id}`));
+        break;
+
+      case 'delete-link':
+        if (confirm('Delete this link?')) {
+          await api(`/api/links/${target.dataset.id}`, { method: 'DELETE' });
+          await refresh();
+          toast('Link deleted.', 'success');
+        }
+        break;
+
+      case 'add-link-to-list': {
+        const card = target.closest('.card');
+        const listId = card.querySelector('[data-role="add-to-list"]').value;
+        if (!listId) {
+          toast('Create a reading list first.', 'error');
+          return;
+        }
+        await api(`/api/reading-lists/${listId}/links`, {
+          method: 'POST',
+          body: { linkId: Number(target.dataset.id) }
+        });
+        await refresh();
+        toast('Link added to list.', 'success');
+        break;
+      }
+
+      case 'new-list':
+        readingListModal(null);
+        break;
+
+      case 'select-list':
+        state.selectedListId = Number(target.dataset.id);
+        await loadListDetail(state.selectedListId);
+        render();
+        break;
+
+      case 'edit-list':
+        readingListModal(state.listDetail);
+        break;
+
+      case 'delete-list':
+        if (confirm('Delete this reading list and all its items?')) {
+          await api(`/api/reading-lists/${target.dataset.id}`, { method: 'DELETE' });
+          state.selectedListId = null;
+          state.listDetail = null;
+          await refresh();
+          toast('Reading list deleted.', 'success');
+        }
+        break;
+
+      case 'mark-all':
+      case 'reset-list':
+        await api(`/api/reading-lists/${target.dataset.id}/${action === 'mark-all' ? 'read-all' : 'reset'}`, { method: 'POST' });
+        await refresh();
+        toast(action === 'mark-all' ? 'All items marked as read.' : 'Progress reset.', 'success');
+        break;
+
+      case 'add-link-to-selected-list': {
+        const select = document.getElementById('add-link-select');
+        if (!select.value) {
+          return;
+        }
+        await api(`/api/reading-lists/${target.dataset.id}/links`, {
+          method: 'POST',
+          body: { linkId: Number(select.value) }
+        });
+        await refresh();
+        toast('Link added to list.', 'success');
+        break;
+      }
+
+      case 'remove-item':
+        await api(`/api/reading-lists/${target.dataset.listId}/links/${target.dataset.linkId}`, { method: 'DELETE' });
+        await refresh();
+        toast('Link removed from list.', 'success');
+        break;
+
+      case 'new-person':
+        personModal(null);
+        break;
+
+      case 'edit-person':
+        personModal(await api(`/api/people/${target.dataset.id}`));
+        break;
+
+      case 'delete-person':
+        if (confirm('Delete this person?')) {
+          const id = Number(target.dataset.id);
+          if (state.selectedPersonId === id) {
+            state.selectedPersonId = null;
+            state.personDetail = null;
+          }
+          await api(`/api/people/${id}`, { method: 'DELETE' });
+          await refresh();
+          toast('Person deleted.', 'success');
+        }
+        break;
+
+      case 'edit-taxonomy':
+        taxonomyModal(target.dataset.kind, { id: target.dataset.id, name: target.dataset.name });
+        break;
+
+      case 'delete-taxonomy':
+        if (confirm('Delete this entry?')) {
+          await api(`${TAXONOMY[target.dataset.kind].path}/${target.dataset.id}`, { method: 'DELETE' });
+          await refresh();
+          toast('Entry deleted.', 'success');
+        }
+        break;
+    }
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function handleSubmit(event) {
+  const form = event.target;
+
+  if (form.id === 'people-search-form') {
+    event.preventDefault();
+    state.peopleSearch.params = readPeopleForm(form);
+    state.selectedPersonId = null;
+    state.personDetail = null;
+    try {
+      await runPeopleSearch();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'search-form') {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    const query = form.elements.q.value.trim();
+    if (query) {
+      params.set('q', query);
+    }
+    for (const name of ['tagIds', 'personIds', 'linkTypeIds', 'topicIds']) {
+      const ids = Array.from(form.querySelectorAll(`input[name="${name}"]:checked`)).map(input => input.value);
+      if (ids.length) {
+        params.set(name, ids.join(','));
+      }
+    }
+    if (form.elements.readingListId.value) {
+      params.set('readingListId', form.elements.readingListId.value);
+    }
+    if (form.elements.readStatus.value !== 'all') {
+      params.set('readStatus', form.elements.readStatus.value);
+    }
+    params.set('page', '1');
+    params.set('pageSize', '20');
+    state.search.params = params;
+    try {
+      await runSearch();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    return;
+  }
+
+  const kind = form.dataset.taxonomy;
+  if (kind) {
+    event.preventDefault();
+    const name = form.elements.name.value.trim();
+    if (!name) {
+      return;
+    }
+    try {
+      await api(TAXONOMY[kind].path, { method: 'POST', body: { name } });
+      await refresh();
+      toast('Entry added.', 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+}
+
+async function handleChange(event) {
+  const input = event.target;
+  if (input.dataset.action !== 'toggle-read') {
+    return;
+  }
+  try {
+    await api(`/api/reading-lists/${input.dataset.listId}/links/${input.dataset.linkId}`, {
+      method: 'PATCH',
+      body: { isRead: input.checked }
+    });
+    await refresh();
+    toast(input.checked ? 'Marked as read.' : 'Marked as unread.', 'success');
+  } catch (error) {
+    input.checked = !input.checked;
+    toast(error.message, 'error');
+  }
+}
+
+function handleInput(event) {
+  const input = event.target;
+  if (input.dataset?.role !== 'attribute-profession') {
+    return;
+  }
+  const index = input.closest('.attribute-filter')?.dataset.index;
+  const list = index === undefined ? null : document.getElementById(`attribute-options-${index}`);
+  if (!list) {
+    return;
+  }
+  list.innerHTML = attributeOptionsFor(input.value)
+    .map(attribute => `<option value="${esc(attribute)}"></option>`).join('');
+}
+
+document.addEventListener('click', handleClick);
+document.addEventListener('submit', handleSubmit);
+document.addEventListener('change', handleChange);
+document.addEventListener('input', handleInput);
+
+async function boot() {
+  const hash = location.hash.slice(1);
+  if (VIEWS.some(([id]) => id === hash)) {
+    state.view = hash;
+  }
+
+  try {
+    await loadAll();
+    state.peopleFilterFields = PEOPLE_FILTERS
+      .filter(([key]) => state.peopleSearch.params.has(key))
+      .map(([key]) => key);
+    if (state.selectedListId) {
+      await loadListDetail(state.selectedListId);
+    }
+    if (state.view === 'search') {
+      await runSearch(false);
+    }
+    if (state.view === 'people') {
+      await runPeopleSearch(false);
+    }
+    render();
+  } catch (error) {
+    viewEl.innerHTML = `<div class="empty">Unable to load data: ${esc(error.message)}</div>`;
+  }
+}
+
+boot();

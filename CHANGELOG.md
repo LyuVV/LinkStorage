@@ -1,0 +1,120 @@
+# Changelog
+
+All notable changes to this project are documented here. Versions follow Semantic Versioning.
+
+## [0.7.3] - 2026-11-24
+
+### Added
+
+- `icon.ico` is now the Windows icon of `LinkStorage.Web.exe`.
+- The same icon replaces the `LS` text in the UI header.
+
+### Changed
+
+- Expanded `.gitignore` so build output, test results, databases, uploaded files, local secrets and IDE/OS files stay out of the repository.
+
+## [0.7.2] - 2026-11-23
+
+### Added
+
+- Favicon `icon.ico`.
+
+### Changed
+
+- All control icons and emoji are rendered as monochrome white glyphs.
+
+## [0.7.1] - 2026-11-23
+
+### Changed
+
+- People **List** mode now arranges each card in a single row: avatar, name with metadata, links toggle, edit and delete buttons.
+- Removed the long People filter help text.
+
+## [0.7.0] - 2026-11-23
+
+### Added
+
+- Optional images for links: file upload, image URL or clipboard paste in the link form, a thumbnail on link cards, and `POST /api/links/{id}/image`, `POST /api/links/{id}/image-url`, `DELETE /api/links/{id}/image` endpoints. Stored images are removed when replaced or when the link is deleted.
+- `AddLinkImage` migration for the `Links.ImagePath` column.
+- Icon-first UI controls with `title` and `aria-label` text for hover and screen readers.
+
+### Changed
+
+- People **List** mode is now substantially more compact vertically (smaller avatar, badges, actions and spacing).
+- Upload configuration now applies to both link images and person avatars.
+
+## [0.6.0] - 2026-11-23
+
+### Added
+
+- Richer person cards showing avatar, professions, gender, age and linked-item count, with an expandable list of related links.
+- Clickable avatar and name on person cards open the person detail page.
+- Avatar editing (file upload, image URL, clipboard paste and remove) integrated into the common person create/edit form.
+- Two-mode profession editor in the person form: a form mode with a profession dropdown, non-removable required fields and an "Add field" button, plus a raw JSON mode; both modes stay in sync.
+- Dynamic People filter: Query and a multi-select tag checklist (same control as Search links) are always shown, and extra filter fields are added/removed with a "+" button. Gender can now be filtered directly.
+- Repeatable People attribute filters: several profession/attribute blocks can be combined in one query via the `filters` JSON parameter, with profession and attribute suggestions.
+- `GET /api/professions` endpoint exposing each profession's required attributes from `profession-schemas.json` at runtime.
+- Attribute value filter (`value=`) with case-insensitive substring matching; combine with `profession` and `attr` for filters such as `driver/driving_license/A2` or `actor/genres/comedy`. `Min`/`Max` cover numeric ranges such as `height` 170–175.
+
+### Changed
+
+- Person cards no longer show Bio; it remains on the person detail page.
+- Selecting multiple tags in Search links or People now requires all selected tags (AND instead of OR).
+
+## [0.5.0] - 2026-11-23
+
+### Added
+
+- Required `gender` field on people, validated on create/update/import and included in person search and UI forms/details.
+- Optional `language` field on links, persisted through the API and shown as a badge in the UI.
+- `AddGenderAndLinkLanguage` migration that backfills existing people with `unspecified`.
+
+### Fixed
+
+- Person detail view no longer fails with `facts.map is not a function`; the pre-rendered facts string is inserted directly.
+
+## [0.4.0] - 2026-11-23
+
+### Added
+
+- Flexible person profiles with multiple professions stored as JSON in an owned `PersonProfile`.
+- External `profession-schemas.json` with per-profession required attributes and runtime reload; unknown professions are saved with a warning.
+- Fixed person fields: last/first/middle name, birth/death dates, birth place, nationality and citizenship.
+- Profession and nested attribute filters (`profession`, `attr`, `min`, `max`) on `GET /api/people` and `GET /api/people/search`.
+- Idempotent `POST /api/import/people` for LLM-generated person data.
+- `ReplacePersonProfile` migration that preserves names, birth dates and existing measurements in JSON.
+
+### Changed
+
+- People UI now edits fixed fields and professions JSON and filters by profession attributes.
+
+## [0.3.0] - 2026-11-22
+
+### Added
+
+- Extended person profiles: first/last name, date of birth, height, weight, chest, waist, hips, biceps and body fat with validation.
+- Dedicated paged people search with text, name, birth-date range, measurement range and tag filters.
+- People page display modes: list, small cards and medium cards (saved locally).
+- Person detail view with profile facts and all related links.
+- `GET /api/people/{id}/links` and `GET /api/people/search` endpoints.
+- `AddPersonProfile` migration that preserves existing person names by splitting them into first and last name.
+
+## [0.2.0] - 2026-11-22
+
+### Added
+
+- Person avatars from an image URL or an image pasted from the clipboard, in addition to file upload.
+- Automatic tag creation from `#tag` masks in link titles and descriptions.
+- Clickable tag badges that apply or remove the corresponding search filter.
+
+## [0.1.0] - 2026-11-22
+
+### Added
+
+- ASP.NET Core 10 backend with EF Core Code First and SQLite migrations.
+- Link, LinkType, Tag, Topic, Person and ReadingList models with many-to-many relationships.
+- FTS5 full-text search with bm25 title weighting and triggers for index synchronization.
+- Search filters for tags, people, types, topics and reading-list read/unread status.
+- REST CRUD endpoints, person photo upload, reading-list progress and bulk read/reset operations.
+- Vanilla HTML/CSS/JS dark-theme UI.
+- xUnit unit and integration tests with coverage collection.

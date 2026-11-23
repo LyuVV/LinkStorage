@@ -1,0 +1,9 @@
+{
+  "Professions": {
+    "athlete": { "required": ["height", "weight", "sport"] },
+    "scientist": { "required": ["education", "interests"] },
+    "actor": { "required": ["genres", "height"] },
+	"philosopher":{ "required": ["education"] },
+	"driver": {"required": ["driving_license"] }
+  }
+}

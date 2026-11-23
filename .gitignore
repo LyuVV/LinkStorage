@@ -1,0 +1,30 @@
+# Build and test output
+**/bin/
+**/obj/
+**/TestResults/
+**/publish/
+
+# IDE and OS files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local runtime data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/wwwroot/uploads/*
+!**/wwwroot/uploads/.gitkeep
+*.log
+
+# Secrets and local configuration
+.env
+.env.*
+appsettings.Local.json
