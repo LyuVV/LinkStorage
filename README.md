@@ -10,6 +10,8 @@ The People page shows rich person cards with an avatar, professions, gender, age
 
 UI controls are icon-first (emoji rendered as monochrome glyphs) with `title` and `aria-label` text for hover and screen readers. `icon.ico` is used as the favicon, the Windows icon of `LinkStorage.Web.exe`, and the header mark in place of text.
 
+Every multi-select list (tags, people, link types and topics) has a text field on its first row that filters the entries as you type. If the typed name is absent, the "+" button (or Enter) creates it in place and automatically selects it; search and editing forms keep all other unsaved values. For people, enter `First Last` or `Last, First`; quick-created profiles use `unspecified` gender and can be edited later. The Taxonomy page uses the same live filtering, with its existing add field for missing entries.
+
 ## Requirements
 
 - .NET 10 SDK

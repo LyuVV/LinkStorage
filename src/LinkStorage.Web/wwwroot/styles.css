@@ -17,6 +17,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -104,7 +105,7 @@ a:hover { text-decoration: underline; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 130px; }
 .field.grow { flex: 1 1 240px; }
 .field label, .checkbox-group legend { color: var(--muted); font-size: 12px; font-weight: 600; }
-input[type="text"], input[type="url"], input[type="password"], textarea, select {
+input[type="text"], input[type="search"], input[type="url"], input[type="password"], textarea, select {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border);
@@ -130,15 +131,32 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(122, 162, 25
 .filter-group summary.selected { color: var(--accent); border-color: var(--accent); }
 .checkbox-group { border: 0; margin: 0; padding: 0; }
 .checkbox-scroll {
-  max-height: 180px;
+  max-height: 240px;
   overflow: auto;
+  margin-top: 6px;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface-2);
 }
+.list-filter-row {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px -8px 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.list-filter-input { flex: 1; min-width: 0; padding: 6px 8px; font-size: 12px; }
+.list-create-button { flex: 0 0 auto; padding: 5px 7px; }
+.checkbox-items { display: grid; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; }
 .checkbox-row input { accent-color: var(--accent); }
+.list-filter-empty { padding: 6px 2px; color: var(--muted); font-size: 12px; }
 
 .results { display: grid; gap: 12px; }
 .card { padding: 16px 18px; }
@@ -269,6 +287,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(122, 162, 25
 .taxonomy-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
 .inline-form { display: flex; gap: 8px; }
 .inline-form input { flex: 1; }
+.taxonomy-filter-row { margin-top: 12px; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgba(4, 6, 12, .72); backdrop-filter: blur(4px); }
 .modal { width: min(640px, 100%); max-height: 90vh; overflow: auto; padding: 22px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); }

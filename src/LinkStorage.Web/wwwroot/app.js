@@ -47,6 +47,13 @@ const TAXONOMY = {
   topics: { label: 'Topics', path: '/api/topics', singular: 'topic' }
 };
 
+const LIST_CREATE = {
+  tagIds: { stateKey: 'tags', path: '/api/tags', singular: 'tag', icon: '🏷️' },
+  linkTypeIds: { stateKey: 'types', path: '/api/link-types', singular: 'link type', icon: '🔤' },
+  topicIds: { stateKey: 'topics', path: '/api/topics', singular: 'topic', icon: '💬' },
+  personIds: { stateKey: 'people', path: '/api/people', singular: 'person', icon: '👤', person: true }
+};
+
 const PEOPLE_MODES = [
   ['list', '📋', 'List'],
   ['small', '🔲', 'Small cards'],
@@ -271,17 +278,145 @@ function paramIds(name, params = state.search.params) {
   return (params.get(name) || '').split(',').filter(Boolean).map(Number);
 }
 
-function checkboxGroup(name, label, items, selected = []) {
+function normalizeListItemName(value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+function sortNamedItems(items) {
+  return items.sort((left, right) =>
+    entityName(left).localeCompare(entityName(right), undefined, { sensitivity: 'base' }));
+}
+
+function checkboxRows(name, items, selected = []) {
   const selectedSet = new Set(selected.map(String));
-  const icons = { tagIds: '🏷️', personIds: '👥', linkTypeIds: '🔤', topicIds: '💬' };
-  const icon = icons[name] || '🔎';
-  const rows = items.length
-    ? items.map(item => `<label class="checkbox-row"><input type="checkbox" name="${name}" value="${item.id}" ${selectedSet.has(String(item.id)) ? 'checked' : ''}> ${esc(entityName(item))}</label>`).join('')
-    : '<div class="checkbox-row">None available</div>';
-  return `<details class="filter-group">
-    <summary class="${selected.length ? 'selected' : ''}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)} ${esc(label)}${selected.length ? ` (${selected.length})` : ''}</summary>
-    <div class="checkbox-scroll">${rows}</div>
+  return items.map(item => {
+    const itemName = entityName(item);
+    return `<label class="checkbox-row" data-role="list-item" data-name="${esc(itemName)}"><input type="checkbox" name="${name}" value="${esc(item.id)}" ${selectedSet.has(String(item.id)) ? 'checked' : ''}> ${esc(itemName)}</label>`;
+  }).join('');
+}
+
+function checkboxGroup(name, label, items, selected = []) {
+  const icon = LIST_CREATE[name]?.icon || '🔎';
+  const createLabel = `Create ${LIST_CREATE[name]?.singular || 'entry'}`;
+  return `<details class="filter-group" data-list-kind="${esc(name)}">
+    <summary class="${selected.length ? 'selected' : ''}" data-label="${esc(label)}" data-icon="${esc(icon)}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)} ${esc(label)}${selected.length ? ` (${selected.length})` : ''}</summary>
+    <div class="checkbox-scroll">
+      <div class="list-filter-row">
+        <input class="list-filter-input" type="search" data-role="list-filter" placeholder="Filter ${esc(label.toLowerCase())}" title="Filter ${esc(label)}" aria-label="Filter ${esc(label)}" autocomplete="off" spellcheck="false">
+        ${iconButton('create-list-item', '➕', createLabel, 'hidden', 'btn small ghost list-create-button')}
+      </div>
+      <div class="checkbox-items" data-role="list-items">${checkboxRows(name, items, selected)}</div>
+      <div class="list-filter-empty" data-role="list-empty" hidden></div>
+    </div>
   </details>`;
+}
+
+function applyListFilter(group) {
+  const input = group.querySelector('[data-role="list-filter"]');
+  const createButton = group.querySelector('[data-action="create-list-item"]');
+  const empty = group.querySelector('[data-role="list-empty"]');
+  const config = LIST_CREATE[group.dataset.listKind];
+  const query = normalizeListItemName(input.value);
+  let visible = 0;
+  let exactMatch = false;
+
+  group.querySelectorAll('[data-role="list-item"]').forEach(row => {
+    const name = normalizeListItemName(row.dataset.name);
+    const matches = !query || name.includes(query);
+    row.hidden = !matches;
+    if (matches) {
+      visible++;
+    }
+    if (query && name === query) {
+      exactMatch = true;
+    }
+  });
+
+  createButton.hidden = !query || exactMatch;
+  if (!createButton.hidden) {
+    const label = `Create ${config?.singular || 'entry'} "${input.value.trim()}"`;
+    createButton.title = label;
+    createButton.setAttribute('aria-label', label);
+  }
+  empty.hidden = visible > 0;
+  empty.textContent = query
+    ? `No matches. Use ➕ to create "${input.value.trim()}".`
+    : 'None available';
+}
+
+function updateCheckboxSummary(group) {
+  const summary = group.querySelector('summary');
+  const count = group.querySelectorAll('[data-role="list-items"] input:checked').length;
+  summary.classList.toggle('selected', count > 0);
+  summary.innerHTML = `${uiIcon(summary.dataset.icon)} ${esc(summary.dataset.label)}${count ? ` (${count})` : ''}`;
+}
+
+function splitPersonName(value) {
+  const text = value.trim();
+  const comma = text.indexOf(',');
+  if (comma >= 0) {
+    return {
+      firstName: text.slice(comma + 1).trim(),
+      lastName: text.slice(0, comma).trim()
+    };
+  }
+  const parts = text.split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts.slice(0, -1).join(' ') || parts[0] || '',
+    lastName: parts.length > 1 ? parts[parts.length - 1] : '—'
+  };
+}
+
+async function createListItem(button) {
+  const group = button.closest('.filter-group');
+  const kind = group?.dataset.listKind;
+  const config = LIST_CREATE[kind];
+  const input = group.querySelector('[data-role="list-filter"]');
+  const name = input.value.trim();
+  if (!config || !name) {
+    return;
+  }
+
+  let body = { name };
+  if (config.person) {
+    const personNameParts = splitPersonName(name);
+    if (!personNameParts.firstName || !personNameParts.lastName) {
+      toast('Enter a person name as First Last or Last, First.', 'error');
+      return;
+    }
+    if (!confirm(`Create person "${name}" with unspecified details? You can edit them later.`)) {
+      return;
+    }
+    body = { ...personNameParts, gender: 'unspecified' };
+  }
+
+  button.disabled = true;
+  try {
+    const created = await api(config.path, { method: 'POST', body });
+    const checked = new Set(Array.from(
+      group.querySelectorAll(`[data-role="list-items"] input[name="${kind}"]:checked`),
+      checkbox => Number(checkbox.value)));
+    checked.add(created.id);
+
+    state[config.stateKey].push(created);
+    sortNamedItems(state[config.stateKey]);
+    group.querySelector('[data-role="list-items"]').innerHTML = checkboxRows(kind, state[config.stateKey], Array.from(checked));
+
+    if (kind === 'linkTypeIds') {
+      document.querySelectorAll('select[name="linkTypeId"]').forEach(select => {
+        if (!Array.from(select.options).some(option => option.value === String(created.id))) {
+          select.add(new Option(created.name, String(created.id)));
+        }
+      });
+    }
+
+    input.value = '';
+    applyListFilter(group);
+    updateCheckboxSummary(group);
+    toast(`${config.singular[0].toUpperCase()}${config.singular.slice(1)} created.`, 'success');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function badge(text, className = '') {
@@ -744,23 +879,46 @@ function renderPersonDetail(detail) {
       : '<div class="empty">No links are attached to this person yet.</div>'}</div>`;
 }
 
+function applyTaxonomyFilter(panel) {
+  const input = panel.querySelector('[data-role="taxonomy-filter"]');
+  const empty = panel.querySelector('[data-role="taxonomy-empty"]');
+  const query = normalizeListItemName(input.value);
+  let visible = 0;
+
+  panel.querySelectorAll('[data-role="taxonomy-item"]').forEach(item => {
+    const matches = !query || normalizeListItemName(item.dataset.name).includes(query);
+    item.hidden = !matches;
+    if (matches) {
+      visible++;
+    }
+  });
+  empty.hidden = visible > 0 || !query;
+  empty.textContent = `No matches for "${input.value.trim()}". Add it above.`;
+}
+
 function renderTaxonomy() {
   const sections = Object.entries(TAXONOMY).map(([kind, config]) => {
     const items = state[kind].map(item => `
-      <li>
+      <li data-role="taxonomy-item" data-name="${esc(item.name)}">
         <span>${kind === 'tags' ? tagBadge(item) : esc(item.name)}</span>
         <span>
           ${iconButton('edit-taxonomy', '✏️', `Edit ${config.singular}`, `data-kind="${kind}" data-id="${item.id}" data-name="${esc(item.name)}"`)}
           ${iconButton('delete-taxonomy', '🗑️', `Delete ${config.singular}`, `data-kind="${kind}" data-id="${item.id}"`, 'btn small danger')}
         </span>
       </li>`).join('');
-    return `<section class="panel">
+    return `<section class="panel" data-role="taxonomy-panel">
       <h3>${esc(config.label)}</h3>
       <form class="inline-form" data-taxonomy="${kind}">
         <input name="name" type="text" placeholder="New ${esc(config.singular)}" title="New ${esc(config.singular)}" aria-label="New ${esc(config.singular)}" required maxlength="150">
         ${submitButton('➕', `Add ${config.singular}`)}
       </form>
-      <ul class="taxonomy-list">${items || '<li>No entries yet.</li>'}</ul>
+      <div class="taxonomy-filter-row">
+        <input type="search" data-role="taxonomy-filter" placeholder="Filter ${esc(config.label.toLowerCase())}" title="Filter ${esc(config.label)}" aria-label="Filter ${esc(config.label)}" autocomplete="off" spellcheck="false">
+      </div>
+      <ul class="taxonomy-list">
+        ${items || '<li data-role="taxonomy-none">No entries yet.</li>'}
+        <li class="list-filter-empty" data-role="taxonomy-empty" hidden></li>
+      </ul>
     </section>`;
   }).join('');
 
@@ -1490,6 +1648,10 @@ async function handleClick(event) {
         }
         break;
 
+      case 'create-list-item':
+        await createListItem(target);
+        break;
+
       case 'edit-taxonomy':
         taxonomyModal(target.dataset.kind, { id: target.dataset.id, name: target.dataset.name });
         break;
@@ -1572,6 +1734,10 @@ async function handleSubmit(event) {
 
 async function handleChange(event) {
   const input = event.target;
+  if (input.matches('[data-role="list-items"] input[type="checkbox"]')) {
+    updateCheckboxSummary(input.closest('.filter-group'));
+    return;
+  }
   if (input.dataset.action !== 'toggle-read') {
     return;
   }
@@ -1590,6 +1756,14 @@ async function handleChange(event) {
 
 function handleInput(event) {
   const input = event.target;
+  if (input.dataset?.role === 'list-filter') {
+    applyListFilter(input.closest('.filter-group'));
+    return;
+  }
+  if (input.dataset?.role === 'taxonomy-filter') {
+    applyTaxonomyFilter(input.closest('[data-role="taxonomy-panel"]'));
+    return;
+  }
   if (input.dataset?.role !== 'attribute-profession') {
     return;
   }
@@ -1602,10 +1776,22 @@ function handleInput(event) {
     .map(attribute => `<option value="${esc(attribute)}"></option>`).join('');
 }
 
+function handleKeydown(event) {
+  if (event.key !== 'Enter' || event.target.dataset?.role !== 'list-filter') {
+    return;
+  }
+  const createButton = event.target.closest('.filter-group')?.querySelector('[data-action="create-list-item"]');
+  if (createButton && !createButton.hidden) {
+    event.preventDefault();
+    createButton.click();
+  }
+}
+
 document.addEventListener('click', handleClick);
 document.addEventListener('submit', handleSubmit);
 document.addEventListener('change', handleChange);
 document.addEventListener('input', handleInput);
+document.addEventListener('keydown', handleKeydown);
 
 async function boot() {
   const hash = location.hash.slice(1);

@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. Versions follow Semantic Versioning.
 
+## [0.7.4] - 2026-11-24
+
+### Added
+
+- Every checkbox list (tags, people, link types and topics in search forms and the link editor) now starts with a live filter field. When the typed name is not in the list, a "+" button creates it without losing unsaved form data.
+- The Taxonomy page now has live filters for link types, tags and topics; the existing add field creates entries that are missing from the filtered list.
+- New people can be created directly from the People checklist using `First Last` or `Last, First` names (details default to `unspecified` gender and can be edited later).
+
 ## [0.7.3] - 2026-11-24
 
 ### Added
