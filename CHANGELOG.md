@@ -4,6 +4,8 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-26
+
 ### Added
 
 - Server connection status indicator in the top-right corner of the top bar (green when connected, red when unavailable), backed by `GET /api/health`.
