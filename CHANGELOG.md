@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. Versions follow Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- Server connection status indicator in the top-right corner of the top bar (green when connected, red when unavailable), backed by `GET /api/health`.
+- `LICENSE` (MIT), `icon.png` and `docs/` guides for configuration, API and updates.
+
+### Changed
+
+- Update settings and update-check controls use the `⬆️` and `🔄` icons respectively.
+- README formatted with the standard header, badge, icon and section structure.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added

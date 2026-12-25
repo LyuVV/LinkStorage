@@ -32,7 +32,8 @@ const state = {
   selectedPersonId: null,
   personDetail: null,
   updates: null,
-  restarting: false
+  restarting: false,
+  serverOnline: true
 };
 
 const VIEWS = [
@@ -72,6 +73,7 @@ const PEOPLE_MODES = [
 const viewEl = document.getElementById('view');
 const navEl = document.getElementById('nav');
 const updateBannerEl = document.getElementById('update-banner');
+const serverStatusEl = document.getElementById('server-status');
 const modalRoot = document.getElementById('modal-root');
 const toastsEl = document.getElementById('toasts');
 
@@ -79,8 +81,16 @@ let clipboardImageHandler = null;
 let imagePreviewUrl = null;
 let notifiedUpdateVersion = '';
 let updatePollTimer = null;
+let connectionPollTimer = null;
 
 document.addEventListener('paste', event => clipboardImageHandler?.(event));
+window.addEventListener('offline', () => setServerOnline(false));
+window.addEventListener('online', checkServerConnection);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    checkServerConnection();
+  }
+});
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -185,7 +195,15 @@ async function api(path, options = {}) {
     init.body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(path, init);
+  let response;
+  try {
+    response = await fetch(path, init);
+  } catch (error) {
+    setServerOnline(false);
+    throw error;
+  }
+  setServerOnline(true);
+
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
@@ -198,6 +216,35 @@ async function api(path, options = {}) {
   }
 
   return response.status === 204 ? null : response.json();
+}
+
+function renderServerStatus() {
+  if (!serverStatusEl) {
+    return;
+  }
+  const online = state.serverOnline;
+  const label = online ? 'Server connected' : 'Server unavailable';
+  serverStatusEl.classList.toggle('online', online);
+  serverStatusEl.classList.toggle('offline', !online);
+  serverStatusEl.title = label;
+  serverStatusEl.setAttribute('aria-label', label);
+}
+
+function setServerOnline(online) {
+  if (state.serverOnline === online) {
+    return;
+  }
+  state.serverOnline = online;
+  renderServerStatus();
+}
+
+async function checkServerConnection() {
+  try {
+    await fetch('/api/health', { cache: 'no-store' });
+    setServerOnline(true);
+  } catch (_) {
+    setServerOnline(false);
+  }
 }
 
 function toast(message, kind = 'info') {
@@ -379,13 +426,17 @@ async function waitForRestart() {
     try {
       const response = await fetch('/api/updates', { cache: 'no-store' });
       if (response.ok) {
+        setServerOnline(true);
         const status = await response.json();
         if (status.install && !status.install.scheduled) {
           location.reload();
           return;
         }
+      } else {
+        setServerOnline(false);
       }
     } catch (_) {
+      setServerOnline(false);
       // The server is still restarting.
     }
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -431,7 +482,7 @@ function renderSettings() {
           <input id="update-download-folder" name="downloadFolder" type="text" maxlength="500" value="${esc(settings.downloadFolder || '')}" placeholder="${esc(settings.defaultDownloadFolder || '')}" title="Update download folder" aria-label="Update download folder">
           <p class="hint">Leave empty to use the default folder: ${esc(settings.defaultDownloadFolder || '')}</p>
         </div>
-        <div class="form-actions">${submitButton('💾', 'Save update settings', 'btn primary')}</div>
+        <div class="form-actions">${submitButton('⬆️', 'Save update settings', 'btn primary')}</div>
       </form>
       <div id="update-status" class="update-status">${updateStatusHtml(status)}</div>
     </section>`;
@@ -505,6 +556,7 @@ async function refresh() {
 }
 
 function render() {
+  renderServerStatus();
   renderNav();
   renderUpdateBanner();
   switch (state.view) {
@@ -2175,6 +2227,9 @@ async function boot() {
     render();
     if (!updatePollTimer) {
       updatePollTimer = setInterval(pollUpdates, 30000);
+    }
+    if (!connectionPollTimer) {
+      connectionPollTimer = setInterval(checkServerConnection, 10000);
     }
   } catch (error) {
     viewEl.innerHTML = `<div class="empty">Unable to load data: ${esc(error.message)}</div>`;

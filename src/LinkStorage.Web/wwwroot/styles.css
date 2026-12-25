@@ -344,8 +344,45 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(122, 162, 25
 }
 .avatar-preview[hidden] { display: none; }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
 .update-banner { display: flex; align-items: center; }
 .update-banner[hidden] { display: none; }
+.server-status {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: default;
+  transition: background-color .2s ease, border-color .2s ease, color .2s ease;
+}
+.server-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.server-status.online {
+  color: var(--success);
+  border-color: rgba(74, 222, 128, .45);
+  background: rgba(74, 222, 128, .12);
+}
+.server-status.online .server-status-dot { box-shadow: 0 0 0 3px rgba(74, 222, 128, .18); }
+.server-status.offline {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, .45);
+  background: rgba(248, 113, 113, .12);
+}
+.server-status.offline .server-status-dot { box-shadow: 0 0 0 3px rgba(248, 113, 113, .18); }
 .update-banner-button {
   display: inline-flex;
   align-items: center;

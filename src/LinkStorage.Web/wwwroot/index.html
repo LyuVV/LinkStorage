@@ -14,7 +14,12 @@
       <span class="brand-name">LinkStorage</span>
     </div>
     <nav id="nav" class="nav" aria-label="Main navigation"></nav>
-    <div id="update-banner" class="update-banner" aria-live="polite" hidden></div>
+    <div class="topbar-actions">
+      <div id="update-banner" class="update-banner" aria-live="polite" hidden></div>
+      <span id="server-status" class="server-status online" role="status" aria-live="polite" title="Server connected" aria-label="Server connected">
+        <span class="server-status-dot" aria-hidden="true"></span>
+      </span>
+    </div>
   </header>
 
   <main id="view" class="view" tabindex="-1"></main>

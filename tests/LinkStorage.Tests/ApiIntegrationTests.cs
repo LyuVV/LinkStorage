@@ -6,6 +6,17 @@ namespace LinkStorage.Tests;
 public class ApiIntegrationTests
 {
     [Fact]
+    public async Task Health_ReturnsOk()
+    {
+        using var factory = new TestAppFactory();
+        var client = factory.CreateClient();
+
+        var health = await GetJsonAsync(client, "/api/health");
+
+        Assert.Equal("ok", health.GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task Search_RanksTitleMatchesHigher_AndAppliesFilters()
     {
         using var factory = new TestAppFactory();

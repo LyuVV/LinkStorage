@@ -83,6 +83,7 @@ app.MapProfessionEndpoints();
 app.MapTaxonomyEndpoints();
 app.MapReadingListEndpoints();
 app.MapSearchEndpoints();
+app.MapHealthEndpoints();
 app.MapUpdateEndpoints();
 app.MapFallbackToFile("index.html");
 

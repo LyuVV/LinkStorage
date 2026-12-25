@@ -1,0 +1,44 @@
+# Configuration
+
+Application settings are read from `src/LinkStorage.Web/appsettings.json`; profession validation rules are loaded from `src/LinkStorage.Web/profession-schemas.json`.
+
+## Application Settings
+
+| Setting | Purpose |
+| --- | --- |
+| `ConnectionStrings:Default` | SQLite connection string (default: `Data Source=linkstorage.db`) |
+| `SeedSampleData` | Seeds sample links, people and lists when the database is empty |
+| `Uploads:Directory` | Upload folder relative to the content root (`wwwroot/uploads`) |
+| `Uploads:MaxBytes` | Maximum image upload size for link images and person avatars (default 5 MiB) |
+| `Uploads:AllowedExtensions` | Allowed image file extensions |
+| `Updater:CurrentVersion` | Installed application version compared with GitHub Releases |
+| `Updater:Source` | GitHub source (`Owner: LyuVV`, `Repository: LinkStorage`); the token is read from `APPUP_GITHUB_TOKEN` |
+| `UpdateSettings:FilePath` | JSON file storing user update settings (default `update-settings.json`, ignored by Git) |
+| `UpdateSettings:RestartDelayMilliseconds` | Delay before the web app exits so the HTTP response can flush (default 1000) |
+
+No secrets are stored in configuration. GitHub update checks read an optional token from the `APPUP_GITHUB_TOKEN` environment variable; a private repository requires a token with `Contents: Read` access. See [Updates and Releases](updates.md) for how update checks and installation use these settings.
+
+## Update Settings
+
+Update settings are saved from the Settings page and are not edited in `appsettings.json`:
+
+- Check mode: `manual`, `startup` or `interval`.
+- Check interval in minutes for interval mode (1-10080).
+- Browser notifications while the app is open.
+- Update download folder; an empty value uses `%TEMP%\LinkStorage\Updates`.
+
+## Profession Schemas
+
+Profession validation rules live in `src/LinkStorage.Web/profession-schemas.json` and are loaded with change tracking:
+
+```json
+{
+  "Professions": {
+    "athlete": { "required": ["height", "weight", "sport"] },
+    "scientist": { "required": ["field"] },
+    "actor": { "required": ["known_for"] }
+  }
+}
+```
+
+Only listed attributes are required; any other attribute is accepted. Unknown professions are saved with a warning instead of being rejected, so external tools can introduce new professions on the fly.
