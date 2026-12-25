@@ -23,6 +23,8 @@ desktop.ini
 **/wwwroot/uploads/*
 !**/wwwroot/uploads/.gitkeep
 *.log
+update-settings.json
+publish-*/
 
 # Secrets and local configuration
 .env

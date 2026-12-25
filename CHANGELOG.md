@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Versions follow Semantic Versioning.
 
+## [0.8.0] - 2026-12-25
+
+### Added
+
+- Settings page with a separate **Updates** section: check mode (manual, on startup or at a configurable interval), browser notifications while the app is open, and an update download folder setting saved in a local JSON file.
+- GitHub Releases update checking, downloading and installing through `AppUp` and `AppUp.GitHub`, with `GET /api/updates`, `PUT /api/updates/settings`, `POST /api/updates/check`, `POST /api/updates/download` and `POST /api/updates/install`.
+- Top-bar new-version message next to the main navigation, plus browser notifications when an update is available.
+- `src/LinkStorage.Updater` helper published under `updater/` that waits for the web app to exit, applies the downloaded update and restarts it cleanly; the browser reloads once the server is back.
+- GitHub Actions workflow `.github/workflows/publish-release.yml` that publishes the self-contained Windows x64 archive `LinkStorage-<version>-win-x64.zip` to GitHub Releases on `LinkStorage-*` tags or manual dispatch.
+
 ## [0.7.4] - 2026-11-24
 
 ### Added

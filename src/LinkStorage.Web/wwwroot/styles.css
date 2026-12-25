@@ -344,6 +344,67 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(122, 162, 25
 }
 .avatar-preview[hidden] { display: none; }
 
+.update-banner { display: flex; align-items: center; }
+.update-banner[hidden] { display: none; }
+.update-banner-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid rgba(251, 191, 36, .45);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, .12);
+  color: var(--warning);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.update-banner-button:hover { background: rgba(251, 191, 36, .22); border-color: var(--warning); }
+
+.settings-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 17px; }
+.settings-form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-form .form-grid { gap: 0 12px; }
+.settings-form .field { margin-bottom: 0; }
+.settings-form .field .hint { margin: 0; }
+.toggle-row {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.toggle-row input { margin-top: 2px; accent-color: var(--accent); }
+.form-actions { display: flex; justify-content: flex-end; }
+.update-status { display: grid; gap: 10px; }
+.update-status-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.update-version { display: grid; gap: 2px; }
+.update-version small { color: var(--muted); font-size: 11px; }
+.update-version strong { font-size: 18px; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.update-message { margin: 0; }
+.update-release { padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+.update-release-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.release-notes {
+  margin: 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 13px;
+  color: #c7cede;
+}
+.update-progress { margin-top: 0; }
+.update-error { margin: 0; color: var(--danger); font-size: 13px; }
+
 @media (max-width: 860px) {
   .topbar { align-items: flex-start; flex-direction: column; gap: 10px; }
   .split { grid-template-columns: 1fr; }

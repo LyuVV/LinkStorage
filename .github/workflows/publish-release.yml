@@ -1,0 +1,77 @@
+name: Publish app release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, e.g. 0.8.0'
+        required: true
+  push:
+    tags:
+      - 'LinkStorage-*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'push') {
+            $v = '${{ github.ref_name }}'
+            if ($v -like 'LinkStorage-*') { $v = $v.Substring('LinkStorage-'.Length) }
+          }
+          else {
+            $v = '${{ inputs.version }}'
+          }
+          $v = $v.Trim().TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($v)) { throw 'Version is required.' }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish and package win-x64
+        id: package
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          dotnet publish src/LinkStorage.Web/LinkStorage.Web.csproj -c Release -r win-x64 --self-contained true -o publish-win-x64
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+
+          $settingsPath = 'publish-win-x64/appsettings.json'
+          $settings = Get-Content -Path $settingsPath -Raw
+          $settings = $settings -replace '"CurrentVersion"\s*:\s*"[^"]*"', "`"CurrentVersion`": `"$version`""
+          Set-Content -Path $settingsPath -Value $settings -NoNewline -Encoding UTF8
+
+          $archive = "LinkStorage-$version-win-x64.zip"
+          Compress-Archive -Path 'publish-win-x64/*' -DestinationPath $archive -Force
+          "archive=$archive" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Create or update GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $tag = "LinkStorage-$version"
+          $archive = '${{ steps.package.outputs.archive }}'
+          $ErrorActionPreference = 'Stop'
+
+          gh release create $tag $archive `
+            --repo ${{ github.repository }} `
+            --title "LinkStorage $version" `
+            --notes "LinkStorage $version."
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload $tag $archive --repo ${{ github.repository }} --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to publish release $tag to ${{ github.repository }}."
+            }
+          }

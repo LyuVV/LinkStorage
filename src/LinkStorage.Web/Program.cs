@@ -1,10 +1,15 @@
+using System.Reflection;
 using System.Text.Json;
+using AppUp;
+using AppUp.GitHub;
 using LinkStorage.Web.Data;
 using LinkStorage.Web.Endpoints;
 using LinkStorage.Web.Options;
 using LinkStorage.Web.Services;
+using LinkStorage.Web.Services.Updates;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +26,23 @@ builder.Services.AddScoped(typeof(NamedEntityService<>));
 builder.Services.Configure<UploadOptions>(builder.Configuration.GetSection(UploadOptions.SectionName));
 builder.Services.AddOptions<ProfessionSchemas>()
     .Bind(builder.Configuration.GetSection("Professions"));
+
+builder.Services.AddAppUp(builder.Configuration);
+builder.Services.AddAppUpGitHub(builder.Configuration);
+builder.Services.PostConfigure<UpdaterOptions>(options =>
+{
+    if (string.IsNullOrWhiteSpace(options.CurrentVersion))
+    {
+        options.CurrentVersion = ResolveAssemblyVersion();
+    }
+});
+builder.Services.AddSingleton<UpdateSettingsStore>();
+builder.Services.AddSingleton<IUpdateProcessStarter, UpdateProcessStarter>();
+builder.Services.AddSingleton<IUpdateInstallLauncher, UpdateInstallLauncher>();
+builder.Services.AddSingleton<IUpdateShutdownScheduler, UpdateShutdownScheduler>();
+builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddSingleton<IUpdateService>(serviceProvider => serviceProvider.GetRequiredService<UpdateService>());
+builder.Services.AddHostedService<UpdateBackgroundService>();
 
 var app = builder.Build();
 
@@ -61,8 +83,23 @@ app.MapProfessionEndpoints();
 app.MapTaxonomyEndpoints();
 app.MapReadingListEndpoints();
 app.MapSearchEndpoints();
+app.MapUpdateEndpoints();
 app.MapFallbackToFile("index.html");
 
 app.Run();
+
+static string ResolveAssemblyVersion()
+{
+    Assembly assembly = typeof(Program).Assembly;
+    string? informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+    if (!string.IsNullOrWhiteSpace(informational))
+    {
+        int metadataIndex = informational.IndexOf('+');
+        return metadataIndex >= 0 ? informational[..metadataIndex] : informational;
+    }
+
+    Version? version = assembly.GetName().Version;
+    return version is null ? "0.0.0" : $"{version.Major}.{version.Minor}.{version.Build}";
+}
 
 public partial class Program { }

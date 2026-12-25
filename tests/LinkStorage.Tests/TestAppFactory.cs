@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace LinkStorage.Tests;
@@ -11,12 +14,34 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
         Path.GetTempPath(), $"linkstorage-tests-{Guid.NewGuid():N}.db");
     private readonly string _webRootPath = Path.Combine(
         Path.GetTempPath(), $"linkstorage-webroot-{Guid.NewGuid():N}");
+    private readonly string _updateSettingsPath = Path.Combine(
+        Path.GetTempPath(), $"linkstorage-update-settings-{Guid.NewGuid():N}.json");
     private readonly string _uploadsPath;
 
     public TestAppFactory()
     {
         _uploadsPath = Path.Combine(_webRootPath, "uploads");
         Directory.CreateDirectory(_uploadsPath);
+        WriteUpdateSettings("manual");
+    }
+
+    public Action<IServiceCollection>? ConfigureTestServices { get; init; }
+
+    public void WriteUpdateSettings(
+        string checkMode,
+        int checkIntervalMinutes = 60,
+        bool notificationsEnabled = false,
+        string downloadFolder = "")
+    {
+        File.WriteAllText(
+            _updateSettingsPath,
+            JsonSerializer.Serialize(new
+            {
+                checkMode,
+                checkIntervalMinutes,
+                notificationsEnabled,
+                downloadFolder
+            }));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -28,8 +53,14 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
             {
                 ["ConnectionStrings:Default"] = $"Data Source={_databasePath};Pooling=False",
                 ["SeedSampleData"] = "false",
-                ["Uploads:Directory"] = _uploadsPath
+                ["Uploads:Directory"] = _uploadsPath,
+                ["UpdateSettings:FilePath"] = _updateSettingsPath,
+                ["UpdateSettings:RestartDelayMilliseconds"] = "1"
             }));
+        if (ConfigureTestServices is not null)
+        {
+            builder.ConfigureTestServices(ConfigureTestServices);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -43,6 +74,7 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
                 File.Delete(_databasePath + suffix);
             }
 
+            File.Delete(_updateSettingsPath);
             if (Directory.Exists(_webRootPath))
             {
                 Directory.Delete(_webRootPath, recursive: true);

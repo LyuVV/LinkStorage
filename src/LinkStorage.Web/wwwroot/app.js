@@ -30,7 +30,9 @@ const state = {
   selectedListId: null,
   listDetail: null,
   selectedPersonId: null,
-  personDetail: null
+  personDetail: null,
+  updates: null,
+  restarting: false
 };
 
 const VIEWS = [
@@ -38,7 +40,14 @@ const VIEWS = [
   ['links', '🔗', 'Links'],
   ['lists', '📚', 'Reading lists'],
   ['people', '👥', 'People'],
-  ['taxonomy', '🏷️', 'Taxonomy']
+  ['taxonomy', '🏷️', 'Taxonomy'],
+  ['settings', '⚙️', 'Settings']
+];
+
+const UPDATE_CHECK_MODES = [
+  ['manual', 'Manual only'],
+  ['startup', 'On startup'],
+  ['interval', 'At an interval']
 ];
 
 const TAXONOMY = {
@@ -62,11 +71,14 @@ const PEOPLE_MODES = [
 
 const viewEl = document.getElementById('view');
 const navEl = document.getElementById('nav');
+const updateBannerEl = document.getElementById('update-banner');
 const modalRoot = document.getElementById('modal-root');
 const toastsEl = document.getElementById('toasts');
 
 let clipboardImageHandler = null;
 let imagePreviewUrl = null;
+let notifiedUpdateVersion = '';
+let updatePollTimer = null;
 
 document.addEventListener('paste', event => clipboardImageHandler?.(event));
 
@@ -196,6 +208,235 @@ function toast(message, kind = 'info') {
   setTimeout(() => node.remove(), 3600);
 }
 
+function formatDateTime(value) {
+  if (!value) {
+    return 'Never';
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function updateBannerInfo(status) {
+  if (!status) {
+    return null;
+  }
+  const version = status.release?.version || '';
+  if (state.restarting || status.install?.scheduled || status.install?.inProgress) {
+    return { icon: '⏳', text: `Installing${version ? ` v${version}` : ' update'}…` };
+  }
+  if (status.download?.inProgress) {
+    const percent = Math.round((status.download.progress || 0) * 100);
+    return { icon: '⬇️', text: `Downloading update${percent ? ` ${percent}%` : ''}` };
+  }
+  if (status.download?.succeeded && status.download?.version && status.check?.updateAvailable) {
+    return { icon: '✅', text: `Update v${status.download.version} ready` };
+  }
+  if (status.check?.updateAvailable && version) {
+    return { icon: '⬆️', text: `New version v${version} available` };
+  }
+  return null;
+}
+
+function renderUpdateBanner() {
+  if (!updateBannerEl) {
+    return;
+  }
+  const info = updateBannerInfo(state.updates);
+  if (!info) {
+    updateBannerEl.hidden = true;
+    updateBannerEl.innerHTML = '';
+    return;
+  }
+  const label = `${info.text}. Open update settings`;
+  updateBannerEl.hidden = false;
+  updateBannerEl.innerHTML = `<button type="button" class="update-banner-button" data-action="nav" data-view="settings" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(info.icon)} <span>${esc(info.text)}</span></button>`;
+}
+
+function maybeNotifyUpdate(status) {
+  if (!status || !status.check?.updateAvailable || !status.release) {
+    return;
+  }
+  if (!status.settings?.notificationsEnabled) {
+    return;
+  }
+  if (!('Notification' in window) || Notification.permission !== 'granted') {
+    return;
+  }
+  const version = status.release.version;
+  if (!version || notifiedUpdateVersion === version) {
+    return;
+  }
+  notifiedUpdateVersion = version;
+  try {
+    const note = new Notification(`LinkStorage ${version} is available`, {
+      body: status.release.name || 'A new version is available. Open Settings to install it.',
+      icon: '/icon.ico',
+      tag: `linkstorage-update-${version}`
+    });
+    note.onclick = () => {
+      window.focus();
+      note.close();
+    };
+  } catch (_) {
+    // Browser notifications can be unavailable in some contexts.
+  }
+}
+
+function updateStatusHtml(status) {
+  if (!status) {
+    return '<p class="hint">Loading update status…</p>';
+  }
+  const check = status.check;
+  const release = status.release;
+  const download = status.download;
+  const install = status.install;
+  const parts = [];
+
+  parts.push(`<div class="update-status-head">
+    <div class="update-version"><small>Current version</small><strong>v${esc(status.currentVersion || '0.0.0')}</strong></div>
+    <div class="update-actions">
+      ${iconButton('check-updates', '🔄', 'Check for updates', check.inProgress ? 'disabled' : '', 'btn primary')}
+      ${check.updateAvailable && release ? iconButton('download-update', '⬇️', 'Download update', download.inProgress ? 'disabled' : '', 'btn') : ''}
+      ${check.updateAvailable && download.succeeded ? iconButton('install-update', '🚀', 'Install update and restart', install.inProgress || state.restarting ? 'disabled' : '', 'btn primary') : ''}
+    </div>
+  </div>`);
+  parts.push(`<p class="update-message">${esc(check.message || 'No update check has been performed yet.')}</p>`);
+  parts.push(`<p class="hint">Last checked: ${esc(formatDateTime(check.lastCheckedAt))}</p>`);
+
+  if (release && check.updateAvailable) {
+    parts.push(`<div class="update-release">
+      <div class="update-release-head">
+        <strong>v${esc(release.version)} · ${esc(release.name || release.tagName)}</strong>
+        ${release.htmlUrl ? `<a href="${esc(release.htmlUrl)}" target="_blank" rel="noopener noreferrer">Release page</a>` : ''}
+      </div>
+      ${release.notes ? `<pre class="release-notes">${esc(release.notes)}</pre>` : ''}
+    </div>`);
+  }
+  if (download.inProgress) {
+    const percent = Math.round((download.progress || 0) * 100);
+    parts.push(`<div class="progress update-progress"><span style="width:${percent}%"></span></div>`);
+  }
+  if (download.error) {
+    parts.push(`<p class="update-error">${esc(download.error)}</p>`);
+  }
+  if (download.succeeded && download.filePath) {
+    parts.push(`<p class="hint">Downloaded to ${esc(download.filePath)}</p>`);
+  }
+  if (install.error) {
+    parts.push(`<p class="update-error">${esc(install.error)}</p>`);
+  }
+  if (install.message || install.scheduled) {
+    parts.push(`<p class="hint">${esc(install.message || 'Installing update and restarting…')}</p>`);
+  }
+  return parts.join('');
+}
+
+function renderUpdateStatus() {
+  const container = document.getElementById('update-status');
+  if (container) {
+    container.innerHTML = updateStatusHtml(state.updates);
+  }
+}
+
+function applyUpdateStatus(status) {
+  state.updates = status;
+  maybeNotifyUpdate(status);
+  renderUpdateBanner();
+  if (state.view === 'settings') {
+    renderUpdateStatus();
+  }
+}
+
+async function fetchUpdateStatus() {
+  try {
+    state.updates = await api('/api/updates');
+  } catch (_) {
+    // Keep the previous status when the server is restarting or unreachable.
+  }
+  return state.updates;
+}
+
+async function pollUpdates() {
+  if (state.restarting) {
+    return;
+  }
+  const previous = JSON.stringify(state.updates);
+  await fetchUpdateStatus();
+  if (!state.updates) {
+    return;
+  }
+  const changed = previous !== JSON.stringify(state.updates);
+  maybeNotifyUpdate(state.updates);
+  renderUpdateBanner();
+  if (state.view === 'settings' && changed) {
+    renderUpdateStatus();
+  }
+}
+
+async function waitForRestart() {
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try {
+      const response = await fetch('/api/updates', { cache: 'no-store' });
+      if (response.ok) {
+        const status = await response.json();
+        if (status.install && !status.install.scheduled) {
+          location.reload();
+          return;
+        }
+      }
+    } catch (_) {
+      // The server is still restarting.
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  state.restarting = false;
+  toast('The app did not restart in time. Reload the page manually.', 'error');
+  renderUpdateBanner();
+}
+
+function renderSettings() {
+  const status = state.updates;
+  const settings = status?.settings || {
+    checkMode: 'manual',
+    checkIntervalMinutes: 60,
+    notificationsEnabled: false,
+    downloadFolder: '',
+    defaultDownloadFolder: ''
+  };
+  const intervalHidden = settings.checkMode !== 'interval';
+  viewEl.innerHTML = `
+    <div class="view-head"><div><h2>Settings</h2><p>Application preferences and updates.</p></div></div>
+    <section class="panel settings-section" data-section="updates">
+      <h3>${uiIcon('🔄')} Updates</h3>
+      <form id="update-settings-form" class="settings-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="update-check-mode">Check for updates</label>
+            <select id="update-check-mode" name="checkMode">
+              ${UPDATE_CHECK_MODES.map(([value, label]) => `<option value="${value}" ${settings.checkMode === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" data-role="interval-field" ${intervalHidden ? 'hidden' : ''}>
+            <label for="update-interval">Interval (minutes)</label>
+            <input id="update-interval" name="checkIntervalMinutes" type="number" min="1" max="10080" step="1" value="${esc(settings.checkIntervalMinutes)}" ${intervalHidden ? 'disabled' : ''}>
+          </div>
+        </div>
+        <label class="checkbox-row toggle-row">
+          <input type="checkbox" name="notificationsEnabled" ${settings.notificationsEnabled ? 'checked' : ''}>
+          ${uiIcon('🔔')} Show browser notifications about a new version while the app is open
+        </label>
+        <div class="field">
+          <label for="update-download-folder">Update download folder</label>
+          <input id="update-download-folder" name="downloadFolder" type="text" maxlength="500" value="${esc(settings.downloadFolder || '')}" placeholder="${esc(settings.defaultDownloadFolder || '')}" title="Update download folder" aria-label="Update download folder">
+          <p class="hint">Leave empty to use the default folder: ${esc(settings.defaultDownloadFolder || '')}</p>
+        </div>
+        <div class="form-actions">${submitButton('💾', 'Save update settings', 'btn primary')}</div>
+      </form>
+      <div id="update-status" class="update-status">${updateStatusHtml(status)}</div>
+    </section>`;
+}
+
 function renderNav() {
   navEl.innerHTML = VIEWS.map(([id, icon, label]) =>
     `<button type="button" data-action="nav" data-view="${id}" class="${state.view === id ? 'active' : ''}" title="${esc(label)}" aria-label="${esc(label)}">${uiIcon(icon)}</button>`
@@ -265,11 +506,13 @@ async function refresh() {
 
 function render() {
   renderNav();
+  renderUpdateBanner();
   switch (state.view) {
     case 'links': renderLinks(); break;
     case 'lists': renderLists(); break;
     case 'people': renderPeople(); break;
     case 'taxonomy': renderTaxonomy(); break;
+    case 'settings': renderSettings(); break;
     default: renderSearch();
   }
 }
@@ -1408,6 +1651,10 @@ async function handleClick(event) {
         if (state.view === 'people' && !state.peopleSearch.result) {
           await runPeopleSearch(false);
         }
+        if (state.view === 'settings') {
+          await fetchUpdateStatus();
+          maybeNotifyUpdate(state.updates);
+        }
         render();
         break;
 
@@ -1543,6 +1790,59 @@ async function handleClick(event) {
         state.search.params.set('page', target.dataset.page);
         await runSearch();
         break;
+
+      case 'check-updates': {
+        target.disabled = true;
+        try {
+          const status = await api('/api/updates/check', { method: 'POST' });
+          applyUpdateStatus(status);
+          const succeeded = status.check?.succeeded !== false;
+          toast(status.check?.message || 'Update check complete.', succeeded ? 'success' : 'error');
+        } finally {
+          target.disabled = false;
+        }
+        break;
+      }
+
+      case 'download-update': {
+        target.disabled = true;
+        try {
+          const status = await api('/api/updates/download', { method: 'POST' });
+          applyUpdateStatus(status);
+          if (status.download?.succeeded) {
+            toast('Update downloaded.', 'success');
+          } else if (status.download?.error) {
+            toast(status.download.error, 'error');
+          }
+        } finally {
+          target.disabled = false;
+        }
+        break;
+      }
+
+      case 'install-update': {
+        const version = state.updates?.release?.version || '';
+        if (!confirm(`Install update${version ? ` ${version}` : ''} and restart LinkStorage?`)) {
+          break;
+        }
+        target.disabled = true;
+        try {
+          const status = await api('/api/updates/install', { method: 'POST' });
+          applyUpdateStatus(status);
+          if (status.install?.error) {
+            toast(status.install.error, 'error');
+            break;
+          }
+          state.restarting = true;
+          state.updates = status;
+          applyUpdateStatus(status);
+          toast('Installing update and restarting…', 'success');
+          waitForRestart();
+        } finally {
+          target.disabled = false;
+        }
+        break;
+      }
 
       case 'new-link':
         linkModal(null);
@@ -1715,6 +2015,48 @@ async function handleSubmit(event) {
     return;
   }
 
+  if (form.id === 'update-settings-form') {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    const notificationsEnabled = form.elements.notificationsEnabled.checked;
+    try {
+      if (notificationsEnabled) {
+        if (!('Notification' in window)) {
+          throw new Error('Browser notifications are not supported in this browser.');
+        }
+        if (Notification.permission === 'default') {
+          await Notification.requestPermission();
+        }
+        if (Notification.permission !== 'granted') {
+          throw new Error('Browser notifications are not allowed. Allow them in the browser settings and try again.');
+        }
+      }
+      const payload = {
+        checkMode: form.elements.checkMode.value,
+        checkIntervalMinutes: Number(form.elements.checkIntervalMinutes.value) || 60,
+        notificationsEnabled,
+        downloadFolder: form.elements.downloadFolder.value.trim()
+      };
+      if (submit) {
+        submit.disabled = true;
+      }
+      const status = await api('/api/updates/settings', { method: 'PUT', body: payload });
+      state.updates = status;
+      applyUpdateStatus(status);
+      if (state.view === 'settings') {
+        renderSettings();
+      }
+      toast('Update settings saved.', 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      if (submit) {
+        submit.disabled = false;
+      }
+    }
+    return;
+  }
+
   const kind = form.dataset.taxonomy;
   if (kind) {
     event.preventDefault();
@@ -1734,6 +2076,21 @@ async function handleSubmit(event) {
 
 async function handleChange(event) {
   const input = event.target;
+  if (input.closest('#update-settings-form')) {
+    if (input.name === 'checkMode') {
+      const form = input.closest('form');
+      const intervalField = form.querySelector('[data-role="interval-field"]');
+      const intervalInput = form.elements.checkIntervalMinutes;
+      const show = input.value === 'interval';
+      if (intervalField) {
+        intervalField.hidden = !show;
+      }
+      if (intervalInput) {
+        intervalInput.disabled = !show;
+      }
+    }
+    return;
+  }
   if (input.matches('[data-role="list-items"] input[type="checkbox"]')) {
     updateCheckboxSummary(input.closest('.filter-group'));
     return;
@@ -1813,7 +2170,12 @@ async function boot() {
     if (state.view === 'people') {
       await runPeopleSearch(false);
     }
+    await fetchUpdateStatus();
+    maybeNotifyUpdate(state.updates);
     render();
+    if (!updatePollTimer) {
+      updatePollTimer = setInterval(pollUpdates, 30000);
+    }
   } catch (error) {
     viewEl.innerHTML = `<div class="empty">Unable to load data: ${esc(error.message)}</div>`;
   }

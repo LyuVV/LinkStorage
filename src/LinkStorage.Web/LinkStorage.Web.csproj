@@ -4,10 +4,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.8.0</Version>
     <ApplicationIcon>wwwroot\icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AppUp" Version="3.0.0" />
+    <PackageReference Include="AppUp.GitHub" Version="3.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.7" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.7">
@@ -17,8 +20,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\LinkStorage.Updater\LinkStorage.Updater.csproj" ReferenceOutputAssembly="false" />
     <Content Update="profession-schemas.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Folder Include="wwwroot\uploads\" />
   </ItemGroup>
+
+  <Target Name="PublishUpdater" AfterTargets="Publish">
+    <PropertyGroup>
+      <_UpdaterPublishDir>$([System.IO.Path]::GetFullPath('$(PublishDir)updater'))\</_UpdaterPublishDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\LinkStorage.Updater\LinkStorage.Updater.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(_UpdaterPublishDir);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained)" />
+  </Target>
 
 </Project>
