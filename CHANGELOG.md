@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-26
+
+### Fixed
+
+- UI icons now render as inline SVG instead of emoji glyphs, fixing emoji showing as empty squares on systems without an emoji font.
+
 ## [0.8.2] - 2026-12-26
 
 ### Fixed

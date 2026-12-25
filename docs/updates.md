@@ -23,4 +23,4 @@ The workflow `.github/workflows/publish-release.yml` publishes a release archive
 - Packages the output as `LinkStorage-<version>-win-x64.zip`.
 - Creates or updates the GitHub release `LinkStorage-<version>` and uploads the archive asset.
 
-Use tags such as `LinkStorage-0.8.2` so the tag matches `Updater:TagPrefix` (`LinkStorage-`) and the workflow trigger.
+Use tags such as `LinkStorage-0.8.3` so the tag matches `Updater:TagPrefix` (`LinkStorage-`) and the workflow trigger.
