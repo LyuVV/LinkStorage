@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Diagnostics;
 using System.Text.Json;
 using AppUp;
 
@@ -59,7 +60,12 @@ async Task<int> RunAsync(string jobFilePath)
     var release = new ReleaseInfo(job.TagName, job.ReleaseName, job.HtmlUrl, null, false, null, [asset]);
     var update = new DownloadedUpdate(release, asset, job.FilePath);
 
-    InstallResult result = await installer.InstallAsync(update, restart: true);
+    InstallResult result = await installer.InstallAsync(update, restart: false);
+    if (result.Succeeded)
+    {
+        result = TryStartApplication(job, result);
+    }
+
     await WriteResultAsync(job.ResultPath, result);
 
     try
@@ -81,6 +87,45 @@ async Task<int> RunAsync(string jobFilePath)
 
     Console.WriteLine(result.Message);
     return 0;
+}
+
+static InstallResult TryStartApplication(UpdateInstallJob job, InstallResult installResult)
+{
+    string workingDirectory = !string.IsNullOrWhiteSpace(job.WorkingDirectory)
+        && Directory.Exists(job.WorkingDirectory)
+        ? job.WorkingDirectory
+        : job.ApplicationDirectory;
+
+    var startInfo = new ProcessStartInfo
+    {
+        FileName = job.MainExecutablePath,
+        WorkingDirectory = workingDirectory,
+        UseShellExecute = false,
+        CreateNoWindow = true
+    };
+
+    if (job.Arguments is { Length: > 0 } arguments)
+    {
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+    }
+
+    try
+    {
+        using Process? process = Process.Start(startInfo);
+        if (process is null)
+        {
+            return InstallResult.Failed("The update was installed, but the application could not be restarted.");
+        }
+
+        return InstallResult.Success($"{installResult.Message} Restarted {Path.GetFileName(job.MainExecutablePath)}.");
+    }
+    catch (Exception exception)
+    {
+        return InstallResult.Failed($"The update was installed, but the application could not be restarted: {exception.Message}");
+    }
 }
 
 static async Task WriteResultAsync(string? resultPath, InstallResult result)
@@ -115,6 +160,8 @@ sealed record UpdateInstallJob(
     string? HtmlUrl,
     string AssetName,
     long AssetSize,
-    string? ResultPath);
+    string? ResultPath,
+    string[]? Arguments,
+    string? WorkingDirectory);
 
 sealed record UpdateInstallResult(bool Succeeded, string? Message, DateTimeOffset FinishedAt);

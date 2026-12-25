@@ -28,6 +28,8 @@ builder.Services.AddOptions<ProfessionSchemas>()
     .Bind(builder.Configuration.GetSection("Professions"));
 
 builder.Services.AddAppUp(builder.Configuration);
+// Register before AddAppUpGitHub so private repository assets download through GitHub API URLs.
+builder.Services.AddSingleton<IUpdateSourceProvider, LinkStorageGitHubUpdateSourceProvider>();
 builder.Services.AddAppUpGitHub(builder.Configuration);
 builder.Services.PostConfigure<UpdaterOptions>(options =>
 {

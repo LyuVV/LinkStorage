@@ -15,6 +15,16 @@ namespace LinkStorage.Tests;
 public class UpdateTests
 {
     [Fact]
+    public void UpdateSource_UsesPrivateAssetAwareGitHubSource()
+    {
+        using var factory = new TestAppFactory();
+
+        var source = factory.Services.GetRequiredService<IUpdateSource>();
+
+        Assert.IsType<LinkStorageGitHubUpdateSource>(source);
+    }
+
+    [Fact]
     public async Task GetUpdates_ReturnsSettingsAndCurrentVersion()
     {
         using var factory = new TestAppFactory();
@@ -22,7 +32,7 @@ public class UpdateTests
 
         var status = await GetJsonAsync(client, "/api/updates");
 
-        Assert.Equal("0.8.1", status.GetProperty("currentVersion").GetString());
+        Assert.Equal("0.8.2", status.GetProperty("currentVersion").GetString());
         var settings = status.GetProperty("settings");
         Assert.Equal("manual", settings.GetProperty("checkMode").GetString());
         Assert.Equal(60, settings.GetProperty("checkIntervalMinutes").GetInt32());
@@ -433,6 +443,10 @@ public class UpdateTests
             Assert.Equal("LinkStorage-0.9.0-win-x64.zip", job.GetProperty("assetName").GetString());
             Assert.Equal(3, job.GetProperty("assetSize").GetInt64());
             Assert.False(string.IsNullOrWhiteSpace(job.GetProperty("resultPath").GetString()));
+            Assert.Equal(
+                Environment.GetCommandLineArgs().Skip(1),
+                job.GetProperty("arguments").EnumerateArray().Select(item => item.GetString()));
+            Assert.Equal(Environment.CurrentDirectory, job.GetProperty("workingDirectory").GetString());
         }
         finally
         {

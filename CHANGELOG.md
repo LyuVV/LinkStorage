@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-26
+
+### Fixed
+
+- Updating now restarts `LinkStorage.Web` with the original command-line arguments and working directory, so apps started with custom `--urls` (for example port `5098`) keep listening on the same address instead of falling back to port `5000`.
+- Private GitHub repository update downloads now use GitHub API asset URLs with `Accept: application/octet-stream` and the bearer token instead of `browser_download_url`, which returned `404 Not Found` for private releases.
+
 ## [0.8.1] - 2026-12-26
 
 ### Added

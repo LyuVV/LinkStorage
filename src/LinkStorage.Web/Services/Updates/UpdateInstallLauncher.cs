@@ -68,7 +68,9 @@ public sealed class UpdateInstallLauncher : IUpdateInstallLauncher
             update.Release.HtmlUrl,
             update.Asset.Name,
             update.Asset.Size,
-            resultPath);
+            resultPath,
+            Environment.GetCommandLineArgs().Skip(1).ToArray(),
+            Environment.CurrentDirectory);
         File.WriteAllText(jobPath, JsonSerializer.Serialize(job, JsonOptions));
 
         string runtimeParent = Path.Combine(Path.GetTempPath(), "LinkStorage", "updater-runtime");
@@ -217,7 +219,9 @@ public sealed class UpdateInstallLauncher : IUpdateInstallLauncher
         string? HtmlUrl,
         string AssetName,
         long AssetSize,
-        string? ResultPath);
+        string? ResultPath,
+        string[]? Arguments,
+        string? WorkingDirectory);
 }
 
 public sealed class UpdateShutdownScheduler : IUpdateShutdownScheduler
