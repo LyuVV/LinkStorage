@@ -30,3 +30,6 @@ publish-*/
 .env
 .env.*
 appsettings.Local.json
+
+# Local artifacts (icon variants, etc.)
+artifacts/
