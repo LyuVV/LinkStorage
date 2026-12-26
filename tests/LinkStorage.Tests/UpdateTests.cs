@@ -32,7 +32,7 @@ public class UpdateTests
 
         var status = await GetJsonAsync(client, "/api/updates");
 
-        Assert.Equal("0.8.3", status.GetProperty("currentVersion").GetString());
+        Assert.Equal("0.8.4", status.GetProperty("currentVersion").GetString());
         var settings = status.GetProperty("settings");
         Assert.Equal("manual", settings.GetProperty("checkMode").GetString());
         Assert.Equal(60, settings.GetProperty("checkIntervalMinutes").GetInt32());

@@ -1,6 +1,6 @@
 # LinkStorage
 
-[![License](https://img.shields.io/github/license/LyuVV/LinkStorage.svg)](https://github.com/LyuVV/LinkStorage/blob/master/LICENSE)
+[![License](https://img.shields.io/github/license/LyuVV/LinkStorage.svg?branch=master)](https://github.com/LyuVV/LinkStorage/blob/master/LICENSE)
 
 ![LinkStorage icon](icon.png)
 

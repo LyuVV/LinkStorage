@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-26
+
+### Changed
+
+- On narrow screens, the server status indicator and update message now stay on the same top-bar row as the LinkStorage logo and name, with navigation wrapped below.
+
+### Fixed
+
+- Number inputs, including the `Interval (minutes)` field in Settings, now use the same dark form-field styling as the other inputs.
+- The README license badge URL now targets the `master` branch explicitly, bypassing the stale cached "repo not found" response.
+
 ## [0.8.3] - 2026-12-26
 
 ### Fixed

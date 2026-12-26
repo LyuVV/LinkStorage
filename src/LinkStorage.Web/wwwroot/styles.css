@@ -107,7 +107,7 @@ a:hover { text-decoration: underline; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 130px; }
 .field.grow { flex: 1 1 240px; }
 .field label, .checkbox-group legend { color: var(--muted); font-size: 12px; font-weight: 600; }
-input[type="text"], input[type="search"], input[type="url"], input[type="password"], textarea, select {
+input[type="text"], input[type="search"], input[type="url"], input[type="password"], input[type="number"], textarea, select {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border);
@@ -445,7 +445,23 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(122, 162, 25
 .update-error { margin: 0; color: var(--danger); font-size: 13px; }
 
 @media (max-width: 860px) {
-  .topbar { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 12px; }
+  .brand { flex: 0 0 auto; }
+  .topbar-actions { order: 2; flex: 1 1 0; min-width: 0; margin-left: auto; justify-content: flex-end; gap: 6px; }
+  .update-banner { min-width: 0; }
+  .update-banner-button {
+    min-width: 0;
+    max-width: 100%;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: 14px;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: left;
+  }
+  .update-banner-button span { min-width: 0; overflow-wrap: anywhere; }
+  .nav { order: 3; flex: 1 0 100%; width: 100%; }
   .split { grid-template-columns: 1fr; }
   .view { padding: 20px 14px 60px; }
 }
