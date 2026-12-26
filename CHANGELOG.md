@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+### Changed
+
+- New LinkStorage icon: a blue document with a folded corner, a white person circle and a magenta tag square connected in a triangle on a dark navy background.
+- UI palette aligned with the icon: background `#171b25`, elevation surfaces and the blue `#7aa2ff` link accent were retuned, and `#e91e8c` is now the brand accent for primary buttons, focus rings, checked controls, active navigation, selected filters and toasts.
+
 ## [0.8.4] - 2026-12-26
 
 ### Changed
