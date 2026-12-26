@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/github/license/LyuVV/LinkStorage.svg?branch=master)](https://github.com/LyuVV/LinkStorage/blob/master/LICENSE)
 
-![LinkStorage icon](icon.png)
+<img src="icon.png" alt="icon.png" width="128">
 
 A minimal self-hosted link-storage web app for saving links with tags, people, topics, link types and reading lists. The backend is ASP.NET Core 10 with EF Core and SQLite FTS5; the UI is dependency-free HTML, CSS and JavaScript.
 
