@@ -4,6 +4,8 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Changed
 
 - New LinkStorage icon: a blue document with a folded corner, a white person circle and a magenta tag square connected in a triangle on a dark navy background.
