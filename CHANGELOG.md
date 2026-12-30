@@ -10,6 +10,8 @@ All notable changes to this project are documented here. Versions follow Semanti
 - Backup settings API (`GET /api/backup`, `PUT /api/backup/settings`, `POST /api/backup/restore`) with validation, masked secrets in responses and gitignored `backup-settings.json` persistence.
 - Startup restore of the database and uploads when backups are configured and local storage is empty, plus manual restore with atomic overwrite and restart using the original command-line arguments and working directory.
 - Backup configuration and restore guide in `docs/backup.md`.
+- Backup settings section in the Settings page with controls for copies, throttle interval, vault paths, encryption secrets and provider enable/root/token/settings; inline validation errors; masked secrets; status summary with the latest backup/restore results; and a **Restore backup** button with confirmation that waits for the restart and reconnects.
+- `restartScheduled` flag in backup status so the UI can detect the post-restore restart like the update install flow; automated backend tests assert the flag and `docs/backup.md` documents manual checks for save, validation and restore flows.
 
 ### Fixed
 

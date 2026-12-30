@@ -58,6 +58,7 @@ public sealed class BackupService : IBackupService, IDisposable
     private bool? _lastBackupSucceeded;
     private string? _lastBackupError;
     private bool _restoreInProgress;
+    private bool _restartScheduled;
     private DateTimeOffset? _lastRestoreAt;
     private bool? _lastRestoreSucceeded;
     private string? _lastRestoreError;
@@ -213,6 +214,7 @@ public sealed class BackupService : IBackupService, IDisposable
         _lastBackupSucceeded,
         _lastBackupError,
         _restoreInProgress,
+        _restartScheduled,
         _lastRestoreAt,
         _lastRestoreSucceeded,
         _lastRestoreError);
@@ -424,10 +426,12 @@ public sealed class BackupService : IBackupService, IDisposable
             lock (_sync)
             {
                 _restoreInProgress = true;
+                _restartScheduled = false;
             }
 
             bool succeeded = false;
             bool restored = false;
+            bool restartScheduled = false;
             string? error = null;
             try
             {
@@ -449,6 +453,7 @@ public sealed class BackupService : IBackupService, IDisposable
                     try
                     {
                         _restartLauncher.Launch();
+                        restartScheduled = true;
                     }
                     catch (Exception exception)
                     {
@@ -487,6 +492,7 @@ public sealed class BackupService : IBackupService, IDisposable
                 lock (_sync)
                 {
                     _restoreInProgress = false;
+                    _restartScheduled = restartScheduled;
                     _lastRestoreAt = _timeProvider.GetUtcNow();
                     _lastRestoreSucceeded = succeeded;
                     _lastRestoreError = error;

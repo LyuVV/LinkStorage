@@ -17,7 +17,7 @@ LinkStorage ranks search results with BM25 (titles weighted higher), converts `#
 - SQLite FTS5 full-text search with BM25 ranking, faceted filters and AND semantics for multiple selected tags.
 - People with fixed biographical fields, flexible JSON professions, dynamic attribute filters and card/list views.
 - Reading lists with read/unread progress, bulk mark-all-read and reset actions.
-- Settings page with configurable update checks, browser notifications, a download folder and a top-bar new-version notice.
+- Settings page with configurable update checks, browser notifications, a download folder, a top-bar new-version notice and a separate Backup section for DistributedVault settings, validation, masked secrets and restore with confirmation and reconnect after restart.
 - Optional distributed backups of the SQLite database and uploads to GitHub, Yandex Disk and/or a local folder through DistributedVault, with throttled change-triggered backups, startup restore into empty storage and manual restore with restart.
 - Server connection status indicator in the top-right corner of the top bar (green when connected, red when unavailable).
 - Icon-first controls with `title`/`aria-label` labels, a dark Material-style theme and a Windows application icon.
