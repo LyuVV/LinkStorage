@@ -637,6 +637,7 @@ public class BackupTests
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.True(status.GetProperty("enabled").GetBoolean());
         Assert.True(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         Assert.NotEqual(JsonValueKind.Null, status.GetProperty("lastRestoreAt").ValueKind);
         Assert.Equal(JsonValueKind.Null, status.GetProperty("lastRestoreError").ValueKind);
     }

@@ -527,9 +527,11 @@ function backupProviderHtml(provider) {
     </div>`;
   }).join('');
   return `<fieldset class="backup-provider" data-role="backup-provider" data-provider-id="${esc(id)}">
-    <legend class="checkbox-row">
-      <input id="${esc(enabledId)}" type="checkbox" data-role="backup-provider-enabled" ${provider?.enabled ? 'checked' : ''} title="Enable ${esc(meta.label)} provider" aria-label="Enable ${esc(meta.label)} provider">
-      ${esc(meta.label)}
+    <legend>
+      <label class="checkbox-row" for="${esc(enabledId)}">
+        <input id="${esc(enabledId)}" type="checkbox" data-role="backup-provider-enabled" ${provider?.enabled ? 'checked' : ''} title="Enable ${esc(meta.label)} provider" aria-label="Enable ${esc(meta.label)} provider">
+        ${esc(meta.label)}
+      </label>
     </legend>
     <div class="form-grid">
       <div class="field">
@@ -552,7 +554,7 @@ function backupStatusHtml(status) {
   const settings = status.settings || {};
   const providers = Array.isArray(settings.providers) ? settings.providers : [];
   const enabledProviders = providers.filter(provider => provider.enabled).length;
-  const restoreDisabled = !status.enabled || status.restoreInProgress || state.backupRestarting ? 'disabled' : '';
+  const restoreDisabled = !status.enabled || status.restoreInProgress || status.restartScheduled || state.backupRestarting ? 'disabled' : '';
   const parts = [];
   parts.push(`<div class="backup-status-head">
     <div class="update-version">
@@ -622,7 +624,7 @@ function renderBackupSettingsForm(backup) {
   const providers = Array.isArray(settings.providers) && settings.providers.length
     ? settings.providers
     : DEFAULT_BACKUP_PROVIDERS;
-  return `<form id="backup-settings-form" class="settings-form">
+  return `<form id="backup-settings-form" class="settings-form" novalidate>
     <div id="backup-form-errors" class="form-errors" role="alert" hidden></div>
     <div class="form-grid">
       <div class="field">
@@ -862,7 +864,7 @@ function renderSettings() {
   };
   const intervalHidden = settings.checkMode !== 'interval';
   viewEl.innerHTML = `
-    <div class="view-head"><div><h2>Settings</h2><p>Application preferences and updates.</p></div></div>
+    <div class="view-head"><div><h2>Settings</h2><p>Application preferences, updates and backups.</p></div></div>
     <section class="panel settings-section" data-section="updates">
       <h3>${uiIcon('🔄')} Updates</h3>
       <form id="update-settings-form" class="settings-form">
@@ -2570,10 +2572,10 @@ async function handleSubmit(event) {
     try {
       const status = await api('/api/backup/settings', { method: 'PUT', body: backupSettingsPayload(values) });
       state.backup = status;
-      if (state.view === 'settings') {
-        renderSettings();
-      } else {
-        renderBackupStatus();
+      renderBackupStatus();
+      const formEl = document.getElementById('backup-settings-form');
+      if (formEl) {
+        formEl.outerHTML = renderBackupSettingsForm(state.backup);
       }
       toast('Backup settings saved.', 'success');
     } catch (error) {
@@ -2613,11 +2615,7 @@ async function handleSubmit(event) {
         submit.disabled = true;
       }
       const status = await api('/api/updates/settings', { method: 'PUT', body: payload });
-      state.updates = status;
       applyUpdateStatus(status);
-      if (state.view === 'settings') {
-        renderSettings();
-      }
       toast('Update settings saved.', 'success');
     } catch (error) {
       toast(error.message, 'error');

@@ -53,7 +53,7 @@ The vault tracks the latest state of each path; manual restore replaces the enti
 
 ## Status
 
-`GET /api/backup` returns whether backups are enabled, the masked settings, `backupInProgress`, `pendingChanges`, the last backup result (`lastBackupAt`, `lastBackupSucceeded`, `lastBackupError`) and the last restore result (`restoreInProgress`, `restartScheduled`, `lastRestoreAt`, `lastRestoreSucceeded`, `lastRestoreError`). The `settings.enabled` flag is true only when `copies > 0`, at least one provider is enabled and encryption is configured.
+`GET /api/backup` returns whether backups are enabled, the masked settings, `backupInProgress`, `pendingChanges`, the last backup result (`lastBackupAt`, `lastBackupSucceeded`, `lastBackupError`) and the last restore result (`restoreInProgress`, `restartScheduled`, `lastRestoreAt`, `lastRestoreSucceeded`, `lastRestoreError`). The `settings.enabled` flag is true only when `copies > 0`, at least one provider is enabled, encryption is configured, `vaultId` is set and `statePath`, `pendingWritesPath` and `stagingPath` are non-empty.
 
 ## Settings UI
 
