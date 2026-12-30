@@ -24,6 +24,7 @@ public class BackupTests
         Assert.False(status.GetProperty("pendingChanges").GetBoolean());
         Assert.False(status.GetProperty("backupInProgress").GetBoolean());
         Assert.False(status.GetProperty("restoreInProgress").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         var settings = status.GetProperty("settings");
         Assert.Equal(0, settings.GetProperty("copies").GetInt32());
         Assert.Equal(10, settings.GetProperty("throttleIntervalMinutes").GetInt32());
@@ -393,6 +394,7 @@ public class BackupTests
         Assert.True(restore.IsSuccessStatusCode, await restore.Content.ReadAsStringAsync());
         var status = await GetJsonAsync(restore);
         Assert.True(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.True(status.GetProperty("restartScheduled").GetBoolean());
         Assert.Equal(JsonValueKind.Null, status.GetProperty("lastRestoreError").ValueKind);
         Assert.Equal(1, launcher.LaunchCount);
 
@@ -432,6 +434,7 @@ public class BackupTests
 
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.False(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         Assert.Contains("No database backup was found in the vault", status.GetProperty("lastRestoreError").GetString());
         Assert.Equal(0, launcher.LaunchCount);
         Assert.NotEmpty(capture.Messages);
@@ -477,6 +480,7 @@ public class BackupTests
         Assert.Contains("not a valid", await restore.Content.ReadAsStringAsync());
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.False(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         Assert.Equal(0, launcher.LaunchCount);
         var tags = await GetJsonAsync(client, "/api/tags");
         Assert.Contains(
@@ -527,6 +531,7 @@ public class BackupTests
 
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.True(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         Assert.Contains(
             "backup was restored, but the application could not be restarted",
             status.GetProperty("lastRestoreError").GetString());
@@ -632,6 +637,7 @@ public class BackupTests
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.True(status.GetProperty("enabled").GetBoolean());
         Assert.True(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.False(status.GetProperty("restartScheduled").GetBoolean());
         Assert.NotEqual(JsonValueKind.Null, status.GetProperty("lastRestoreAt").ValueKind);
         Assert.Equal(JsonValueKind.Null, status.GetProperty("lastRestoreError").ValueKind);
     }

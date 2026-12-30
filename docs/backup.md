@@ -53,7 +53,25 @@ The vault tracks the latest state of each path; manual restore replaces the enti
 
 ## Status
 
-`GET /api/backup` returns whether backups are enabled, the masked settings, `backupInProgress`, `pendingChanges`, the last backup result (`lastBackupAt`, `lastBackupSucceeded`, `lastBackupError`) and the last restore result (`restoreInProgress`, `lastRestoreAt`, `lastRestoreSucceeded`, `lastRestoreError`). The `settings.enabled` flag is true only when `copies > 0`, at least one provider is enabled and encryption is configured.
+`GET /api/backup` returns whether backups are enabled, the masked settings, `backupInProgress`, `pendingChanges`, the last backup result (`lastBackupAt`, `lastBackupSucceeded`, `lastBackupError`) and the last restore result (`restoreInProgress`, `restartScheduled`, `lastRestoreAt`, `lastRestoreSucceeded`, `lastRestoreError`). The `settings.enabled` flag is true only when `copies > 0`, at least one provider is enabled, encryption is configured, `vaultId` is set and `statePath`, `pendingWritesPath` and `stagingPath` are non-empty.
+
+## Settings UI
+
+The Settings page has a separate Backup section with:
+
+- Timing and vault settings: copies (`0` disables backups), throttle interval (default 10 minutes), vault ID, and the state, pending writes and staging paths.
+- Encryption secrets: encryption key, or passphrase with salt. Secrets are returned as `********` and accepted back unchanged to keep the stored value; clearing a field removes the saved secret.
+- One card per provider (GitHub, Yandex Disk, local folder) with an enable toggle, root folder, access token and provider-specific settings (GitHub `Owner`, `Repo`, `Branch`).
+- A status summary showing whether backups are enabled, the copies and enabled-provider count, pending changes, in-progress operations and the latest backup and restore results.
+- A **Restore backup** button that asks for confirmation, restores the latest snapshot, restarts the app and reloads the page once the new instance responds. Errors are shown inside the Backup section without clearing the form.
+
+Validation errors from the browser and the API are listed in the Backup section; the backend validation rules in [Configuration](#configuration) remain authoritative.
+
+### Manual checks
+
+1. Save: open **Settings**, change backup settings, click the save button, confirm the toast, reload the page and verify the values persisted in `backup-settings.json`; secrets must show `********` in the form and in `GET /api/backup`.
+2. Validation: set copies to `2` with only one provider enabled, set the throttle interval to `0`, or provide a passphrase without a salt while no encryption key is set, then save; each case must show an actionable error and keep the entered values. Fix the values and save successfully.
+3. Restore: configure a valid backup, trigger a data change and wait for a successful backup, then click **Restore backup**. Cancel the confirmation first and verify nothing changes; confirm and verify the page shows the restarting state, the app restarts, the page reloads and the restored data matches the backup. With an unavailable or corrupted backup, verify the restore error is displayed in the Backup section while the page and form state remain intact.
 
 ## Limitations
 

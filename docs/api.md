@@ -40,4 +40,4 @@ Update status and settings responses are documented in [Updates and Releases](up
 
 ## Backups
 
-Backup status, settings and restore behavior are documented in [Backups](backup.md). `GET /api/backup` returns the enabled flag, masked settings and the last backup/restore results; `PUT /api/backup/settings` validates and saves settings; `POST /api/backup/restore` restores the latest backup and restarts the app, returning `400` with an error message when restore fails.
+Backup status, settings and restore behavior are documented in [Backups](backup.md). `GET /api/backup` returns the enabled flag, masked settings, `restartScheduled` and the last backup/restore results; `PUT /api/backup/settings` validates and saves settings; `POST /api/backup/restore` restores the latest backup and restarts the app, returning `400` with an error message when restore fails.

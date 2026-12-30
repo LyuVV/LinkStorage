@@ -32,7 +32,9 @@ const state = {
   selectedPersonId: null,
   personDetail: null,
   updates: null,
+  backup: null,
   restarting: false,
+  backupRestarting: false,
   serverOnline: true
 };
 
@@ -49,6 +51,42 @@ const UPDATE_CHECK_MODES = [
   ['manual', 'Manual only'],
   ['startup', 'On startup'],
   ['interval', 'At an interval']
+];
+
+const BACKUP_SECRET_MASK = '********';
+
+const BACKUP_PROVIDER_META = {
+  github: {
+    label: 'GitHub',
+    rootLabel: 'Repository folder',
+    settings: [
+      ['Owner', 'Repository owner'],
+      ['Repo', 'Repository name'],
+      ['Branch', 'Branch']
+    ]
+  },
+  yandex: {
+    label: 'Yandex Disk',
+    rootLabel: 'Yandex Disk folder',
+    settings: []
+  },
+  local: {
+    label: 'Local folder',
+    rootLabel: 'Local backup folder',
+    settings: []
+  }
+};
+
+const DEFAULT_BACKUP_PROVIDERS = [
+  {
+    id: 'github',
+    enabled: false,
+    root: 'linkstorage',
+    token: '',
+    settings: { Owner: '', Repo: '', Branch: 'main' }
+  },
+  { id: 'yandex', enabled: false, root: '/LinkStorage', token: '', settings: {} },
+  { id: 'local', enabled: false, root: '.vault/local', token: '', settings: {} }
 ];
 
 const TAXONOMY = {
@@ -81,6 +119,7 @@ let clipboardImageHandler = null;
 let imagePreviewUrl = null;
 let notifiedUpdateVersion = '';
 let updatePollTimer = null;
+let backupPollTimer = null;
 let connectionPollTimer = null;
 
 document.addEventListener('paste', event => clipboardImageHandler?.(event));
@@ -446,6 +485,374 @@ async function waitForRestart() {
   renderUpdateBanner();
 }
 
+function backupProviderMeta(provider) {
+  const id = String(provider?.id || '').trim().toLowerCase();
+  return BACKUP_PROVIDER_META[id] || {
+    label: id ? id.charAt(0).toUpperCase() + id.slice(1) : 'Provider',
+    rootLabel: 'Root folder',
+    settings: []
+  };
+}
+
+function getBackupProviderSetting(provider, key) {
+  const entry = Object.entries(provider?.settings || {})
+    .find(([name]) => name.toLowerCase() === key.toLowerCase());
+  return entry ? entry[1] : '';
+}
+
+function backupProviderSettingKeys(provider) {
+  const keys = backupProviderMeta(provider).settings.map(([key]) => key);
+  for (const key of Object.keys(provider?.settings || {})) {
+    if (!keys.some(existing => existing.toLowerCase() === key.toLowerCase())) {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+function backupProviderHtml(provider) {
+  const meta = backupProviderMeta(provider);
+  const id = String(provider?.id || '').trim().toLowerCase();
+  const base = `backup-provider-${id}`;
+  const enabledId = `${base}-enabled`;
+  const rootId = `${base}-root`;
+  const tokenId = `${base}-token`;
+  const settingFields = backupProviderSettingKeys(provider).map(key => {
+    const known = meta.settings.find(([name]) => name.toLowerCase() === key.toLowerCase());
+    const label = known ? known[1] : key;
+    const inputId = `${base}-setting-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    return `<div class="field">
+      <label for="${esc(inputId)}">${esc(label)}</label>
+      <input id="${esc(inputId)}" type="text" maxlength="500" data-role="backup-provider-setting" data-setting-key="${esc(key)}" value="${esc(getBackupProviderSetting(provider, key))}" title="${esc(label)}" aria-label="${esc(label)}">
+    </div>`;
+  }).join('');
+  return `<fieldset class="backup-provider" data-role="backup-provider" data-provider-id="${esc(id)}">
+    <legend>
+      <label class="checkbox-row" for="${esc(enabledId)}">
+        <input id="${esc(enabledId)}" type="checkbox" data-role="backup-provider-enabled" ${provider?.enabled ? 'checked' : ''} title="Enable ${esc(meta.label)} provider" aria-label="Enable ${esc(meta.label)} provider">
+        ${esc(meta.label)}
+      </label>
+    </legend>
+    <div class="form-grid">
+      <div class="field">
+        <label for="${esc(rootId)}">${esc(meta.rootLabel)}</label>
+        <input id="${esc(rootId)}" type="text" maxlength="500" data-role="backup-provider-root" value="${esc(provider?.root || '')}" title="${esc(meta.rootLabel)}" aria-label="${esc(meta.rootLabel)}">
+      </div>
+      <div class="field">
+        <label for="${esc(tokenId)}">Access token</label>
+        <input id="${esc(tokenId)}" type="password" maxlength="2000" autocomplete="new-password" data-role="backup-provider-token" value="${esc(provider?.token || '')}" title="${esc(meta.label)} access token" aria-label="${esc(meta.label)} access token">
+      </div>
+    </div>
+    ${settingFields ? `<div class="form-grid">${settingFields}</div>` : ''}
+  </fieldset>`;
+}
+
+function backupStatusHtml(status) {
+  if (!status) {
+    return '<p class="hint">Loading backup status…</p>';
+  }
+  const settings = status.settings || {};
+  const providers = Array.isArray(settings.providers) ? settings.providers : [];
+  const enabledProviders = providers.filter(provider => provider.enabled).length;
+  const restoreDisabled = !status.enabled || status.restoreInProgress || status.restartScheduled || state.backupRestarting ? 'disabled' : '';
+  const parts = [];
+  parts.push(`<div class="backup-status-head">
+    <div class="update-version">
+      <small>Backups</small>
+      <strong>${status.enabled ? 'Enabled' : 'Disabled'}</strong>
+    </div>
+    <div class="update-actions">
+      ${iconButton('restore-backup', '📥', 'Restore backup', restoreDisabled, 'btn danger')}
+    </div>
+  </div>`);
+  parts.push(`<p class="hint">Copies: ${esc(settings.copies ?? 0)} · Enabled providers: ${enabledProviders} · Throttle: ${esc(settings.throttleIntervalMinutes ?? 10)} min</p>`);
+  if (!status.enabled) {
+    parts.push('<p class="hint">Backups are disabled. Set copies above 0, enable at least one provider, and configure encryption to enable them.</p>');
+  }
+  if (status.backupInProgress) {
+    parts.push('<p class="hint">Backup in progress…</p>');
+  }
+  if (status.pendingChanges) {
+    parts.push('<p class="hint">Pending changes will be included in the next allowed backup.</p>');
+  }
+  if (status.restoreInProgress || status.restartScheduled || state.backupRestarting) {
+    const message = status.restartScheduled || state.backupRestarting
+      ? 'Backup restored. Restarting LinkStorage…'
+      : 'Restore in progress…';
+    parts.push(`<p class="hint">${esc(message)}</p>`);
+  }
+  const backupResult = status.lastBackupSucceeded === true
+    ? ' — succeeded'
+    : status.lastBackupSucceeded === false ? ' — failed' : '';
+  parts.push(`<p class="hint">Last backup: ${esc(formatDateTime(status.lastBackupAt))}${backupResult}</p>`);
+  if (status.lastBackupError) {
+    parts.push(`<p class="update-error">${esc(status.lastBackupError)}</p>`);
+  }
+  const restoreResult = status.lastRestoreSucceeded === true
+    ? ' — succeeded'
+    : status.lastRestoreSucceeded === false ? ' — failed' : '';
+  parts.push(`<p class="hint">Last restore: ${esc(formatDateTime(status.lastRestoreAt))}${restoreResult}</p>`);
+  if (status.lastRestoreError) {
+    parts.push(`<p class="update-error">${esc(status.lastRestoreError)}</p>`);
+  }
+  if (status.settingsFilePath) {
+    parts.push(`<p class="hint">Settings file: ${esc(status.settingsFilePath)}</p>`);
+  }
+  return parts.join('');
+}
+
+function renderBackupStatus() {
+  const container = document.getElementById('backup-status');
+  if (container) {
+    container.innerHTML = backupStatusHtml(state.backup);
+  }
+}
+
+function renderBackupSettingsForm(backup) {
+  const settings = backup?.settings || {
+    copies: 0,
+    throttleIntervalMinutes: 10,
+    vaultId: 'linkstorage',
+    statePath: '.vault/state.json',
+    pendingWritesPath: '.vault/pending.json',
+    stagingPath: '.vault/staging',
+    encryptionKey: '',
+    encryptionPassphrase: '',
+    encryptionSalt: '',
+    providers: DEFAULT_BACKUP_PROVIDERS
+  };
+  const providers = Array.isArray(settings.providers) && settings.providers.length
+    ? settings.providers
+    : DEFAULT_BACKUP_PROVIDERS;
+  return `<form id="backup-settings-form" class="settings-form" novalidate>
+    <div id="backup-form-errors" class="form-errors" role="alert" hidden></div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="backup-copies">Copies</label>
+        <input id="backup-copies" name="copies" type="number" min="0" max="10" step="1" value="${esc(settings.copies)}" title="Backup copies" aria-label="Backup copies">
+        <p class="hint">0 disables backups; 1-10 cannot exceed the enabled providers.</p>
+      </div>
+      <div class="field">
+        <label for="backup-throttle">Throttle interval (minutes)</label>
+        <input id="backup-throttle" name="throttleIntervalMinutes" type="number" min="1" max="10080" step="1" value="${esc(settings.throttleIntervalMinutes)}" title="Backup throttle interval in minutes" aria-label="Backup throttle interval in minutes">
+        <p class="hint">Default 10 minutes between backups.</p>
+      </div>
+      <div class="field">
+        <label for="backup-vault-id">Vault ID</label>
+        <input id="backup-vault-id" name="vaultId" type="text" maxlength="200" value="${esc(settings.vaultId || '')}" title="Vault ID" aria-label="Vault ID">
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="backup-state-path">State path</label>
+        <input id="backup-state-path" name="statePath" type="text" maxlength="500" value="${esc(settings.statePath || '')}" title="State path" aria-label="State path">
+      </div>
+      <div class="field">
+        <label for="backup-pending-path">Pending writes path</label>
+        <input id="backup-pending-path" name="pendingWritesPath" type="text" maxlength="500" value="${esc(settings.pendingWritesPath || '')}" title="Pending writes path" aria-label="Pending writes path">
+      </div>
+      <div class="field">
+        <label for="backup-staging-path">Staging path</label>
+        <input id="backup-staging-path" name="stagingPath" type="text" maxlength="500" value="${esc(settings.stagingPath || '')}" title="Staging path" aria-label="Staging path">
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="backup-encryption-key">Encryption key (base64, 32 bytes)</label>
+        <input id="backup-encryption-key" name="encryptionKey" type="password" maxlength="2000" autocomplete="new-password" value="${esc(settings.encryptionKey || '')}" title="Encryption key" aria-label="Encryption key">
+      </div>
+      <div class="field">
+        <label for="backup-encryption-passphrase">Encryption passphrase</label>
+        <input id="backup-encryption-passphrase" name="encryptionPassphrase" type="password" maxlength="2000" autocomplete="new-password" value="${esc(settings.encryptionPassphrase || '')}" title="Encryption passphrase" aria-label="Encryption passphrase">
+      </div>
+      <div class="field">
+        <label for="backup-encryption-salt">Encryption salt (base64)</label>
+        <input id="backup-encryption-salt" name="encryptionSalt" type="password" maxlength="2000" autocomplete="new-password" value="${esc(settings.encryptionSalt || '')}" title="Encryption salt" aria-label="Encryption salt">
+      </div>
+    </div>
+    <p class="hint">Secrets are masked as ${esc(BACKUP_SECRET_MASK)} in this form and in API responses. Keep a masked value to keep the saved secret, or clear the field to remove it. Configure an encryption key, or a passphrase with a salt, when backups are enabled.</p>
+    <div class="backup-providers">
+      ${providers.map(backupProviderHtml).join('')}
+    </div>
+    <div class="form-actions">${submitButton('💾', 'Save backup settings', 'btn primary')}</div>
+  </form>`;
+}
+
+function setBackupErrors(messages) {
+  const box = document.getElementById('backup-form-errors');
+  if (!box) {
+    return;
+  }
+  const list = (messages || []).filter(Boolean);
+  if (!list.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = list.map(message => `<p>${esc(message)}</p>`).join('');
+}
+
+function parseWholeNumber(value) {
+  const text = String(value ?? '').trim();
+  return /^-?\d+$/.test(text) ? Number(text) : NaN;
+}
+
+function readBackupForm(form) {
+  const value = name => (form.querySelector(`[name="${name}"]`)?.value ?? '').trim();
+  const providers = Array.from(form.querySelectorAll('[data-role="backup-provider"]')).map(block => {
+    const settings = {};
+    for (const input of block.querySelectorAll('[data-role="backup-provider-setting"]')) {
+      settings[input.dataset.settingKey] = input.value.trim();
+    }
+    return {
+      id: block.dataset.providerId,
+      enabled: block.querySelector('[data-role="backup-provider-enabled"]').checked,
+      root: block.querySelector('[data-role="backup-provider-root"]').value.trim(),
+      token: block.querySelector('[data-role="backup-provider-token"]').value.trim(),
+      settings
+    };
+  });
+  return {
+    copiesInput: value('copies'),
+    throttleInput: value('throttleIntervalMinutes'),
+    vaultId: value('vaultId'),
+    statePath: value('statePath'),
+    pendingWritesPath: value('pendingWritesPath'),
+    stagingPath: value('stagingPath'),
+    encryptionKey: value('encryptionKey'),
+    encryptionPassphrase: value('encryptionPassphrase'),
+    encryptionSalt: value('encryptionSalt'),
+    providers
+  };
+}
+
+function base64DecodedLength(value) {
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length % 4 !== 0) {
+    return -1;
+  }
+  try {
+    return atob(value).length;
+  } catch (_) {
+    return -1;
+  }
+}
+
+function validateBackupSettings(values) {
+  const errors = [];
+  const copies = parseWholeNumber(values.copiesInput);
+  if (!Number.isInteger(copies) || copies < 0 || copies > 10) {
+    errors.push('Copies must be a whole number between 0 and 10.');
+  }
+  const throttle = parseWholeNumber(values.throttleInput);
+  if (!Number.isInteger(throttle) || throttle < 1 || throttle > 10080) {
+    errors.push('Throttle interval must be a whole number between 1 and 10080 minutes.');
+  }
+
+  const hasKey = values.encryptionKey.length > 0;
+  const hasPassphrase = values.encryptionPassphrase.length > 0;
+  const hasSalt = values.encryptionSalt.length > 0;
+  if (hasKey && values.encryptionKey !== BACKUP_SECRET_MASK &&
+      base64DecodedLength(values.encryptionKey) !== 32) {
+    errors.push('Encryption key must be a base64-encoded 32-byte key.');
+  }
+  if (hasSalt && values.encryptionSalt !== BACKUP_SECRET_MASK &&
+      base64DecodedLength(values.encryptionSalt) < 0) {
+    errors.push('Encryption salt must be base64-encoded random bytes.');
+  }
+
+  if (Number.isInteger(copies) && copies > 0) {
+    if (!values.vaultId) {
+      errors.push('Vault ID is required when backups are enabled.');
+    }
+    if (!values.statePath || !values.pendingWritesPath || !values.stagingPath) {
+      errors.push('State path, pending writes path and staging path are required when backups are enabled.');
+    }
+    const enabledProviders = values.providers.filter(provider => provider.enabled);
+    if (!enabledProviders.length) {
+      errors.push('Enable at least one backup provider when copies is greater than 0.');
+    } else if (copies > enabledProviders.length) {
+      errors.push('Copies cannot exceed the number of enabled backup providers.');
+    }
+    if (!hasKey && !(hasPassphrase && hasSalt)) {
+      errors.push('Configure an encryption key, or an encryption passphrase with a salt, when backups are enabled.');
+    }
+    for (const provider of enabledProviders) {
+      if (provider.id === 'github' &&
+          (!getBackupProviderSetting(provider, 'Owner') || !getBackupProviderSetting(provider, 'Repo'))) {
+        errors.push('The GitHub provider requires Repository owner and Repository name when enabled.');
+      }
+      if (provider.id === 'local' && !provider.root) {
+        errors.push('The Local folder provider requires a backup folder when enabled.');
+      }
+    }
+  }
+  return errors;
+}
+
+function backupSettingsPayload(values) {
+  return {
+    copies: parseWholeNumber(values.copiesInput),
+    throttleIntervalMinutes: parseWholeNumber(values.throttleInput),
+    vaultId: values.vaultId,
+    statePath: values.statePath,
+    pendingWritesPath: values.pendingWritesPath,
+    stagingPath: values.stagingPath,
+    encryptionKey: values.encryptionKey,
+    encryptionPassphrase: values.encryptionPassphrase,
+    encryptionSalt: values.encryptionSalt,
+    providers: values.providers
+  };
+}
+
+async function fetchBackupStatus() {
+  try {
+    state.backup = await api('/api/backup');
+  } catch (_) {
+    // Keep the previous status when the server is restarting or unreachable.
+  }
+  return state.backup;
+}
+
+async function pollBackupStatus() {
+  if (state.restarting || state.backupRestarting || state.view !== 'settings') {
+    return;
+  }
+  const previous = JSON.stringify(state.backup);
+  await fetchBackupStatus();
+  if (!state.backup) {
+    return;
+  }
+  if (previous !== JSON.stringify(state.backup)) {
+    renderBackupStatus();
+  }
+}
+
+async function waitForBackupRestart() {
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try {
+      const response = await fetch('/api/backup', { cache: 'no-store' });
+      if (response.ok) {
+        setServerOnline(true);
+        const status = await response.json();
+        if (!status.restartScheduled) {
+          location.reload();
+          return;
+        }
+      } else {
+        setServerOnline(false);
+      }
+    } catch (_) {
+      setServerOnline(false);
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  state.backupRestarting = false;
+  toast('The app did not restart in time. Reload the page manually.', 'error');
+  renderBackupStatus();
+}
+
 function renderSettings() {
   const status = state.updates;
   const settings = status?.settings || {
@@ -457,7 +864,7 @@ function renderSettings() {
   };
   const intervalHidden = settings.checkMode !== 'interval';
   viewEl.innerHTML = `
-    <div class="view-head"><div><h2>Settings</h2><p>Application preferences and updates.</p></div></div>
+    <div class="view-head"><div><h2>Settings</h2><p>Application preferences, updates and backups.</p></div></div>
     <section class="panel settings-section" data-section="updates">
       <h3>${uiIcon('🔄')} Updates</h3>
       <form id="update-settings-form" class="settings-form">
@@ -485,6 +892,11 @@ function renderSettings() {
         <div class="form-actions">${submitButton('⬆️', 'Save update settings', 'btn primary')}</div>
       </form>
       <div id="update-status" class="update-status">${updateStatusHtml(status)}</div>
+    </section>
+    <section class="panel settings-section" data-section="backup">
+      <h3>${uiIcon('☁️')} Backup</h3>
+      <div id="backup-status" class="backup-status">${backupStatusHtml(state.backup)}</div>
+      ${renderBackupSettingsForm(state.backup)}
     </section>`;
 }
 
@@ -755,7 +1167,8 @@ const UI_ICON_PATHS = {
   '\u{1F504}': 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
   '\u{1F4BE}': 'M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z',
   '\u{1F4DD}': 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
-  '\u{1F9FE}': 'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm0 8H7v-2h10v2z'
+  '\u{1F9FE}': 'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm0 8H7v-2h10v2z',
+  '\u{2601}': 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z'
 };
 
 function uiIcon(glyph) {
@@ -1749,7 +2162,7 @@ async function handleClick(event) {
           await runPeopleSearch(false);
         }
         if (state.view === 'settings') {
-          await fetchUpdateStatus();
+          await Promise.all([fetchUpdateStatus(), fetchBackupStatus()]);
           maybeNotifyUpdate(state.updates);
         }
         render();
@@ -1941,6 +2354,36 @@ async function handleClick(event) {
         break;
       }
 
+      case 'restore-backup': {
+        if (!state.backup?.enabled) {
+          const message = 'Backups are not configured. Save enabled backup settings before restoring.';
+          setBackupErrors([message]);
+          toast(message, 'error');
+          break;
+        }
+        const prompt = 'Restore the latest backup? The local database and uploads will be overwritten and LinkStorage will restart. Changes made after the last backup will be lost.';
+        if (!confirm(prompt)) {
+          break;
+        }
+        target.disabled = true;
+        try {
+          const status = await api('/api/backup/restore', { method: 'POST' });
+          state.backup = status;
+          state.backupRestarting = true;
+          setBackupErrors([]);
+          renderBackupStatus();
+          toast('Backup restored. Restarting LinkStorage…', 'success');
+          waitForBackupRestart();
+        } catch (error) {
+          target.disabled = false;
+          setBackupErrors([error.message]);
+          toast(error.message, 'error');
+          await fetchBackupStatus();
+          renderBackupStatus();
+        }
+        break;
+      }
+
       case 'new-link':
         linkModal(null);
         break;
@@ -2112,6 +2555,40 @@ async function handleSubmit(event) {
     return;
   }
 
+  if (form.id === 'backup-settings-form') {
+    event.preventDefault();
+    const values = readBackupForm(form);
+    const errors = validateBackupSettings(values);
+    if (errors.length) {
+      setBackupErrors(errors);
+      toast(errors[0], 'error');
+      return;
+    }
+    setBackupErrors([]);
+    const submit = form.querySelector('[type="submit"]');
+    if (submit) {
+      submit.disabled = true;
+    }
+    try {
+      const status = await api('/api/backup/settings', { method: 'PUT', body: backupSettingsPayload(values) });
+      state.backup = status;
+      renderBackupStatus();
+      const formEl = document.getElementById('backup-settings-form');
+      if (formEl) {
+        formEl.outerHTML = renderBackupSettingsForm(state.backup);
+      }
+      toast('Backup settings saved.', 'success');
+    } catch (error) {
+      setBackupErrors([error.message]);
+      toast(error.message, 'error');
+    } finally {
+      if (submit) {
+        submit.disabled = false;
+      }
+    }
+    return;
+  }
+
   if (form.id === 'update-settings-form') {
     event.preventDefault();
     const submit = form.querySelector('[type="submit"]');
@@ -2138,11 +2615,7 @@ async function handleSubmit(event) {
         submit.disabled = true;
       }
       const status = await api('/api/updates/settings', { method: 'PUT', body: payload });
-      state.updates = status;
       applyUpdateStatus(status);
-      if (state.view === 'settings') {
-        renderSettings();
-      }
       toast('Update settings saved.', 'success');
     } catch (error) {
       toast(error.message, 'error');
@@ -2268,10 +2741,16 @@ async function boot() {
       await runPeopleSearch(false);
     }
     await fetchUpdateStatus();
+    if (state.view === 'settings') {
+      await fetchBackupStatus();
+    }
     maybeNotifyUpdate(state.updates);
     render();
     if (!updatePollTimer) {
       updatePollTimer = setInterval(pollUpdates, 30000);
+    }
+    if (!backupPollTimer) {
+      backupPollTimer = setInterval(pollBackupStatus, 30000);
     }
     if (!connectionPollTimer) {
       connectionPollTimer = setInterval(checkServerConnection, 10000);

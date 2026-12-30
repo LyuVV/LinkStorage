@@ -30,6 +30,7 @@ public sealed record BackupStatus(
     bool? LastBackupSucceeded,
     string? LastBackupError,
     bool RestoreInProgress,
+    bool RestartScheduled,
     DateTimeOffset? LastRestoreAt,
     bool? LastRestoreSucceeded,
     string? LastRestoreError);

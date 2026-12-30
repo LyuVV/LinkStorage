@@ -30,6 +30,17 @@ Update settings are saved from the Settings page and are not edited in `appsetti
 - Browser notifications while the app is open.
 - Update download folder; an empty value uses `%TEMP%\LinkStorage\Updates`.
 
+## Backup Settings
+
+Backup settings are saved from the Settings page Backup section and persisted in `backup-settings.json` through `PUT /api/backup/settings`; they are not edited in `appsettings.json`:
+
+- Copies (`0` disables backups) and throttle interval in minutes (default 10, `1`-`10080`).
+- Vault ID, state path, pending writes path and staging path.
+- Encryption key, or passphrase with salt (masked in the UI and API responses; keep a masked value to keep the stored secret, clear the field to remove it).
+- Provider enable/disable, root folder, access token and provider-specific settings for GitHub, Yandex Disk and local folder.
+
+See [Backups](backup.md) for validation rules, provider details and the restore flow.
+
 ## Profession Schemas
 
 Profession validation rules live in `src/LinkStorage.Web/profession-schemas.json` and are loaded with change tracking:

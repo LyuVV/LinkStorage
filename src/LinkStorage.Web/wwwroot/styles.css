@@ -454,6 +454,32 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(233, 30, 140
 .update-progress { margin-top: 0; }
 .update-error { margin: 0; color: var(--danger); font-size: 13px; }
 
+.backup-status { display: grid; gap: 8px; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.backup-status-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.backup-providers { display: grid; gap: 12px; }
+.backup-provider {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.backup-provider legend { padding: 0 4px; color: var(--text); font-weight: 600; }
+.form-errors {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 9px;
+  background: rgba(248, 113, 113, .12);
+  color: var(--danger);
+  font-size: 13px;
+}
+.form-errors p { margin: 0; }
+
 @media (max-width: 860px) {
   .topbar { flex-wrap: wrap; gap: 8px; padding: 12px; }
   .brand { flex: 0 0 auto; }
