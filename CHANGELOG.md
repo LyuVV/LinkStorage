@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Versions follow Semanti
 
 ## [Unreleased]
 
+### Added
+
+- DistributedVault backups for `linkstorage.db` (full consistent SQLite snapshots) and `wwwroot/uploads` (incremental add/change/delete synchronization) to GitHub, Yandex Disk and a local folder provider, with throttled change-triggered backups and pending changes included in the next allowed backup.
+- Backup settings API (`GET /api/backup`, `PUT /api/backup/settings`, `POST /api/backup/restore`) with validation, masked secrets in responses and gitignored `backup-settings.json` persistence.
+- Startup restore of the database and uploads when backups are configured and local storage is empty, plus manual restore with atomic overwrite and restart using the original command-line arguments and working directory.
+- Backup configuration and restore guide in `docs/backup.md`.
+
+### Fixed
+
+- Manual restore now starts the replacement instance through a helper that waits for the old process to exit, reports restart failures distinctly from restore failures, and leaves restored data intact when restart scheduling fails.
+- Failed backups retry automatically after the throttle interval while pending changes remain.
+- Local backup provider validation rejects roots that overlap the application content root or uploads directory, and null provider entries return `400` instead of `500`.
+- Backup and restore error messages in status and logs redact configured secrets and environment tokens, and the backup worker drains cleanly on shutdown.
+
 ## [0.9.0] - 2026-12-26
 
 ### Changed

@@ -24,6 +24,8 @@ desktop.ini
 !**/wwwroot/uploads/.gitkeep
 *.log
 update-settings.json
+backup-settings.json
+.vault/
 publish-*/
 
 # Secrets and local configuration

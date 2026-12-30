@@ -40,8 +40,8 @@ public sealed class UpdateInstallLauncher : IUpdateInstallLauncher
     {
         _configuration = configuration;
         _processStarter = processStarter;
-        _applicationDirectory = ResolveApplicationDirectory(configuration);
-        _mainExecutablePath = ResolveMainExecutablePath(configuration, _applicationDirectory);
+        _applicationDirectory = AppExecutablePaths.ResolveApplicationDirectory(configuration);
+        _mainExecutablePath = AppExecutablePaths.ResolveMainExecutablePath(configuration, _applicationDirectory);
     }
 
     public void Launch(DownloadedUpdate update)
@@ -163,32 +163,6 @@ public sealed class UpdateInstallLauncher : IUpdateInstallLauncher
         catch (UnauthorizedAccessException)
         {
         }
-    }
-
-    private static string ResolveApplicationDirectory(IConfiguration configuration)
-    {
-        string? configured = configuration["Updater:ApplicationDirectory"];
-        return string.IsNullOrWhiteSpace(configured)
-            ? Path.GetFullPath(AppContext.BaseDirectory)
-            : Path.GetFullPath(configured);
-    }
-
-    private static string ResolveMainExecutablePath(IConfiguration configuration, string applicationDirectory)
-    {
-        string? configured = configuration["Updater:MainExecutablePath"];
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return Path.GetFullPath(configured);
-        }
-
-        string executableName = OperatingSystem.IsWindows() ? "LinkStorage.Web.exe" : "LinkStorage.Web";
-        string candidate = Path.Combine(applicationDirectory, executableName);
-        if (File.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        return Environment.ProcessPath ?? candidate;
     }
 
     private static string ResolveHelperPath(IConfiguration configuration, string applicationDirectory)

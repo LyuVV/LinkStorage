@@ -15,8 +15,11 @@ Application settings are read from `src/LinkStorage.Web/appsettings.json`; profe
 | `Updater:Source` | GitHub source (`Owner: LyuVV`, `Repository: LinkStorage`); the token is read from `APPUP_GITHUB_TOKEN` |
 | `UpdateSettings:FilePath` | JSON file storing user update settings (default `update-settings.json`, ignored by Git) |
 | `UpdateSettings:RestartDelayMilliseconds` | Delay before the web app exits so the HTTP response can flush (default 1000) |
+| `Backup:SettingsFilePath` | JSON file storing backup settings and secrets (default `backup-settings.json`, ignored by Git) |
+| `Backup:RestartDelayMilliseconds` | Delay before the web app exits after a manual restore so the HTTP response can flush (default 1000) |
+| `Backup:RestartWaitTimeoutMilliseconds` | Maximum time the restore restart helper waits for the old web app process to exit before giving up (default 60000) |
 
-No secrets are stored in configuration. GitHub update checks read an optional token from the `APPUP_GITHUB_TOKEN` environment variable; a private repository requires a token with `Contents: Read` access. See [Updates and Releases](updates.md) for how update checks and installation use these settings.
+No secrets are stored in `appsettings.json`. GitHub update checks read an optional token from the `APPUP_GITHUB_TOKEN` environment variable; a private repository requires a token with `Contents: Read` access. Backup provider tokens and encryption keys are saved by the Settings API in the gitignored `backup-settings.json` file; provider tokens may instead be supplied through `DV_PROVIDER_GITHUB_TOKEN` or `DV_PROVIDER_YANDEX_TOKEN`. See [Updates and Releases](updates.md) for update checks and installation, and [Backups](backup.md) for backup configuration and restore behavior.
 
 ## Update Settings
 
