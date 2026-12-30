@@ -1,6 +1,6 @@
 # Backups
 
-LinkStorage can back up `linkstorage.db` and uploaded files to a DistributedVault vault replicated across GitHub and/or Yandex Disk. Backups are disabled by default (`copies = 0`).
+LinkStorage can back up `linkstorage.db` and uploaded files to a DistributedVault vault replicated across GitHub, Yandex Disk and/or a local folder. Backups are disabled by default (`copies = 0`).
 
 ## Configuration
 
@@ -22,6 +22,7 @@ Supported providers:
 
 - `github`: `root` is the folder inside the repository, `token` is a personal access token with repository `Contents` read/write access, and `settings` contains `Owner`, `Repo` and optional `Branch` (default `main`).
 - `yandex`: `root` is the folder on Yandex Disk (for example `/LinkStorage`), and `token` is a Yandex OAuth token.
+- `local`: `root` is a dedicated writable folder on the local file system, absolute (`R:\Temp\LSback`) or relative to the application content root (not a drive root; default `.vault/local`, ignored by Git). It stores encrypted vault objects in that folder, recursively lists everything under it, and is useful for tests or local backups; no token is needed.
 
 When a provider `token` is empty, the matching environment variable is used instead: `DV_PROVIDER_GITHUB_TOKEN` or `DV_PROVIDER_YANDEX_TOKEN`. A 32-byte master key can be generated with:
 

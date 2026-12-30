@@ -3,6 +3,7 @@ using DistributedVault.Core;
 using DistributedVault.Engine;
 using DistributedVault.Encryption;
 using DistributedVault.Providers.GitHub;
+using DistributedVault.Providers.LocalFileSystem;
 using DistributedVault.Providers.Yandex;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -65,13 +66,28 @@ public sealed class DistributedVaultConnectionFactory : IBackupVaultFactory
             options.WritePolicy = WritePolicy.Async;
             options.Providers = settings.Providers
                 .Where(provider => provider.Enabled)
-                .Select(provider => new ProviderDefinition
+                .Select(provider =>
                 {
-                    Id = BackupProviderCatalog.NormalizeId(provider.Id),
-                    Root = (provider.Root ?? string.Empty).Trim(),
-                    Settings = new Dictionary<string, string>(
-                        provider.Settings ?? [],
-                        StringComparer.OrdinalIgnoreCase)
+                    string id = BackupProviderCatalog.NormalizeId(provider.Id);
+                    string root = (provider.Root ?? string.Empty).Trim();
+                    if (id == BackupProviderCatalog.LocalFileSystem)
+                    {
+                        if (root.Length == 0)
+                        {
+                            throw new InvalidOperationException("The local backup provider requires a root folder.");
+                        }
+
+                        root = ResolvePath(root);
+                    }
+
+                    return new ProviderDefinition
+                    {
+                        Id = id,
+                        Root = root,
+                        Settings = new Dictionary<string, string>(
+                            provider.Settings ?? [],
+                            StringComparer.OrdinalIgnoreCase)
+                    };
                 })
                 .ToList();
         });
@@ -97,6 +113,9 @@ public sealed class DistributedVaultConnectionFactory : IBackupVaultFactory
                     break;
                 case BackupProviderCatalog.Yandex:
                     services.AddDistributedVaultProvider<YandexDiskStorageProvider>();
+                    break;
+                case BackupProviderCatalog.LocalFileSystem:
+                    services.AddDistributedVaultProvider<LocalFileSystemStorageProvider>();
                     break;
                 default:
                     throw new InvalidOperationException($"Unsupported backup provider '{id}'.");

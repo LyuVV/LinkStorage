@@ -18,7 +18,7 @@ LinkStorage ranks search results with BM25 (titles weighted higher), converts `#
 - People with fixed biographical fields, flexible JSON professions, dynamic attribute filters and card/list views.
 - Reading lists with read/unread progress, bulk mark-all-read and reset actions.
 - Settings page with configurable update checks, browser notifications, a download folder and a top-bar new-version notice.
-- Optional distributed backups of the SQLite database and uploads to GitHub and/or Yandex Disk through DistributedVault, with throttled change-triggered backups, startup restore into empty storage and manual restore with restart.
+- Optional distributed backups of the SQLite database and uploads to GitHub, Yandex Disk and/or a local folder through DistributedVault, with throttled change-triggered backups, startup restore into empty storage and manual restore with restart.
 - Server connection status indicator in the top-right corner of the top bar (green when connected, red when unavailable).
 - Icon-first controls with `title`/`aria-label` labels, a dark Material-style theme and a Windows application icon.
 
@@ -28,7 +28,7 @@ LinkStorage ranks search results with BM25 (titles weighted higher), converts `#
 - Windows x64 for the published self-contained release and update installer.
 - `dotnet-ef` 10.x (optional) to create or apply migrations manually: `dotnet tool install --global dotnet-ef --version 10.0.7`.
 
-Third-party packages: `Microsoft.EntityFrameworkCore.Sqlite`, `SQLitePCLRaw.bundle_e_sqlite3`, `AppUp`, `AppUp.GitHub`, `System.CommandLine`, `DistributedVault.Engine`, `DistributedVault.Providers.GitHub`, `DistributedVault.Providers.Yandex`; tests use `xunit`, `Microsoft.AspNetCore.Mvc.Testing`, `coverlet.collector`, `Microsoft.NET.Test.Sdk` and `DistributedVault.Providers.InMemory`.
+Third-party packages: `Microsoft.EntityFrameworkCore.Sqlite`, `SQLitePCLRaw.bundle_e_sqlite3`, `AppUp`, `AppUp.GitHub`, `System.CommandLine`, `DistributedVault.Engine`, `DistributedVault.Providers.GitHub`, `DistributedVault.Providers.Yandex`, `DistributedVault.Providers.LocalFileSystem`; tests use `xunit`, `Microsoft.AspNetCore.Mvc.Testing`, `coverlet.collector`, `Microsoft.NET.Test.Sdk` and `DistributedVault.Providers.InMemory`.
 
 ## Installation
 

@@ -169,6 +169,11 @@ public sealed class BackupSettingsStore
                 {
                     throw new BadRequestException("The github provider requires settings Owner and Repo when enabled.");
                 }
+
+                if (provider.Id == BackupProviderCatalog.LocalFileSystem)
+                {
+                    ValidateLocalProviderRoot(provider.Root);
+                }
             }
         }
 
@@ -355,6 +360,25 @@ public sealed class BackupSettingsStore
         };
     }
 
+    private void ValidateLocalProviderRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            throw new BadRequestException("The local provider requires a root folder when enabled.");
+        }
+
+        string fullPath = ResolveFullPathOrThrow(root.Trim(), "The local provider root is not a valid path.");
+        string? pathRoot = Path.GetPathRoot(fullPath);
+        if (!string.IsNullOrEmpty(pathRoot) &&
+            string.Equals(
+                fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                pathRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new BadRequestException("The local provider root must be a folder, not a drive root.");
+        }
+    }
+
     private string NormalizePath(string? input, string current, string name)
     {
         string value = TrimOrDefault(input, current);
@@ -363,16 +387,20 @@ public sealed class BackupSettingsStore
             return string.Empty;
         }
 
+        _ = ResolveFullPathOrThrow(value, $"{name} is not a valid path.");
+        return value;
+    }
+
+    private string ResolveFullPathOrThrow(string value, string errorMessage)
+    {
         try
         {
-            _ = Path.GetFullPath(value, _contentRootPath);
+            return Path.GetFullPath(value, _contentRootPath);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            throw new BadRequestException($"{name} is not a valid path.");
+            throw new BadRequestException(errorMessage);
         }
-
-        return value;
     }
 
     private static string MergeSecret(string? existing, string? input, string name)

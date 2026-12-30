@@ -30,11 +30,14 @@ public class BackupTests
         Assert.Equal(string.Empty, settings.GetProperty("encryptionKey").GetString());
         Assert.False(settings.GetProperty("enabled").GetBoolean());
         var providers = settings.GetProperty("providers");
-        Assert.Equal(2, providers.GetArrayLength());
+        Assert.Equal(3, providers.GetArrayLength());
         Assert.Equal("github", providers[0].GetProperty("id").GetString());
         Assert.False(providers[0].GetProperty("enabled").GetBoolean());
         Assert.Equal(string.Empty, providers[0].GetProperty("token").GetString());
         Assert.Equal("yandex", providers[1].GetProperty("id").GetString());
+        Assert.Equal("local", providers[2].GetProperty("id").GetString());
+        Assert.False(providers[2].GetProperty("enabled").GetBoolean());
+        Assert.Equal(".vault/local", providers[2].GetProperty("root").GetString());
         Assert.False(File.Exists(factory.BackupSettingsPath));
     }
 
@@ -134,6 +137,16 @@ public class BackupTests
         {
             encryptionSalt = "not-base64"
         }, "encryptionSalt");
+        await AssertBadSettingsAsync(client, new
+        {
+            copies = 1,
+            providers = new object[] { new { id = "local", enabled = true, root = "bad\0root" } }
+        }, "local provider");
+        await AssertBadSettingsAsync(client, new
+        {
+            copies = 1,
+            providers = new object[] { new { id = "local", enabled = true, root = Path.GetPathRoot(Path.GetTempPath())! } }
+        }, "drive root");
         await AssertBadSettingsAsync(client, new
         {
             providers = new object[] { new { id = "dropbox", enabled = false } }
@@ -636,6 +649,61 @@ public class BackupTests
         var recovered = await GetJsonAsync(client, "/api/backup");
         Assert.True(recovered.GetProperty("lastBackupSucceeded").GetBoolean());
         Assert.Equal(JsonValueKind.Null, recovered.GetProperty("lastBackupError").ValueKind);
+    }
+
+    [Fact]
+    public async Task LocalProvider_BacksUpAndRestoresUsingLocalFolder()
+    {
+        using var context = new BackupTestContext();
+        string vaultFolder = Path.Combine(context.WorkingDirectory, "local-vault");
+        var launcher = new FakeBackupRestartLauncher();
+        using var factory = new TestAppFactory
+        {
+            ConfigureTestServices = context.ConfigureServices(new AutoAdvanceBackupDelay(context.Clock), launcher)
+        };
+        var client = factory.CreateClient();
+        BackupSettings baseSettings = context.CreateSettings(enabled: false);
+        BackupProviderSettings local = BackupProviderCatalog.CreateDefaults()
+            .Single(provider => provider.Id == BackupProviderCatalog.LocalFileSystem) with
+        {
+            Enabled = true,
+            Root = vaultFolder
+        };
+        BackupSettings settings = baseSettings with
+        {
+            Providers = [local]
+        };
+        await SaveSettingsAsync(client, settings);
+        var backups = factory.Services.GetRequiredService<IBackupService>();
+
+        await File.WriteAllTextAsync(Path.Combine(factory.UploadsPath, "folder.txt"), "folder-backup");
+        await CreateTagAsync(client, "folder-tag");
+        await WaitForIdleAsync(backups);
+
+        var status = await GetJsonAsync(client, "/api/backup");
+        Assert.True(status.GetProperty("lastBackupSucceeded").GetBoolean());
+        string[] storedFiles = Directory.GetFiles(vaultFolder, "*", SearchOption.AllDirectories);
+        Assert.NotEmpty(storedFiles);
+        foreach (string storedFile in storedFiles)
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(storedFile);
+            Assert.DoesNotContain("folder-backup", Encoding.UTF8.GetString(bytes));
+        }
+
+        await SaveSettingsAsync(client, settings with { Copies = 0 });
+        await CreateTagAsync(client, "local-only");
+        await File.WriteAllTextAsync(Path.Combine(factory.UploadsPath, "folder.txt"), "local");
+        await SaveSettingsAsync(client, settings);
+
+        var restore = await client.PostAsync("/api/backup/restore", content: null);
+        Assert.True(restore.IsSuccessStatusCode, await restore.Content.ReadAsStringAsync());
+        Assert.True((await GetJsonAsync(restore)).GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.Equal(1, launcher.LaunchCount);
+        var tags = await GetJsonAsync(client, "/api/tags");
+        string[] names = tags.EnumerateArray().Select(item => item.GetProperty("name").GetString()!).ToArray();
+        Assert.Contains("folder-tag", names);
+        Assert.DoesNotContain("local-only", names);
+        Assert.Equal("folder-backup", await File.ReadAllTextAsync(Path.Combine(factory.UploadsPath, "folder.txt")));
     }
 
     [Fact]

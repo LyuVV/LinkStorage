@@ -21,7 +21,7 @@ public class BackupSettingsStoreTests
             BackupSettings settings = store.Get();
             Assert.Equal(0, settings.Copies);
             Assert.Equal(BackupSettings.DefaultThrottleIntervalMinutes, settings.ThrottleIntervalMinutes);
-            Assert.Equal(2, settings.Providers.Count);
+            Assert.Equal(3, settings.Providers.Count);
             Assert.False(BackupSettingsRules.IsEnabled(settings));
         }
         finally
@@ -71,7 +71,7 @@ public class BackupSettingsStoreTests
             Assert.Equal(BackupSettings.DefaultPendingWritesPath, loaded.PendingWritesPath);
             Assert.Equal(BackupSettings.DefaultStagingPath, loaded.StagingPath);
             Assert.Equal("key", loaded.EncryptionKey);
-            Assert.Equal(2, loaded.Providers.Count);
+            Assert.Equal(3, loaded.Providers.Count);
             BackupProviderSettings github = loaded.Providers.Single(provider => provider.Id == "github");
             Assert.False(github.Enabled);
             Assert.Equal("main", github.Settings["Branch"]);
@@ -80,6 +80,9 @@ public class BackupSettingsStoreTests
             Assert.Equal(string.Empty, yandex.Root);
             Assert.Equal(string.Empty, yandex.Token);
             Assert.Empty(yandex.Settings);
+            BackupProviderSettings local = loaded.Providers.Single(provider => provider.Id == "local");
+            Assert.False(local.Enabled);
+            Assert.Equal(".vault/local", local.Root);
             Assert.Contains(loaded.Providers, provider => provider.Id == "github");
             Assert.DoesNotContain(loaded.Providers, provider => provider.Id == "unknown");
         }
@@ -118,7 +121,7 @@ public class BackupSettingsStoreTests
             Assert.Equal("custom-root", github.Root);
             Assert.Equal("main", github.Settings["Branch"]);
             Assert.Contains("Owner", github.Settings.Keys);
-            Assert.Equal(2, saved.Providers.Count);
+            Assert.Equal(3, saved.Providers.Count);
         }
         finally
         {
@@ -160,6 +163,7 @@ public class BackupSettingsStoreTests
         }));
         Assert.Equal("github", BackupProviderCatalog.NormalizeId(" GitHub "));
         Assert.True(BackupProviderCatalog.IsKnown("yandex"));
+        Assert.True(BackupProviderCatalog.IsKnown("local"));
         Assert.False(BackupProviderCatalog.IsKnown("dropbox"));
     }
 

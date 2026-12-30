@@ -4,8 +4,9 @@ public static class BackupProviderCatalog
 {
     public const string GitHub = "github";
     public const string Yandex = "yandex";
+    public const string LocalFileSystem = "local";
 
-    public static IReadOnlyList<string> Ids { get; } = [GitHub, Yandex];
+    public static IReadOnlyList<string> Ids { get; } = [GitHub, Yandex, LocalFileSystem];
 
     public static string NormalizeId(string? id) => (id ?? string.Empty).Trim().ToLowerInvariant();
 
@@ -34,6 +35,13 @@ public static class BackupProviderCatalog
             Id = Yandex,
             Enabled = false,
             Root = "/LinkStorage",
+            Settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        },
+        new BackupProviderSettings
+        {
+            Id = LocalFileSystem,
+            Enabled = false,
+            Root = ".vault/local",
             Settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         }
     ];
