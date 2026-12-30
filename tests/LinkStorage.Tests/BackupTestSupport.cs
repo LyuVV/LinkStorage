@@ -203,7 +203,16 @@ public sealed class FakeBackupRestartLauncher : IBackupRestartLauncher
 {
     public int LaunchCount { get; private set; }
 
-    public void Launch() => LaunchCount++;
+    public Exception? Failure { get; set; }
+
+    public void Launch()
+    {
+        LaunchCount++;
+        if (Failure is not null)
+        {
+            throw Failure;
+        }
+    }
 }
 
 public sealed class BackupTestContext : IDisposable

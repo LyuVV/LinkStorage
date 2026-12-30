@@ -147,7 +147,9 @@ public sealed class BackupService : IBackupService, IDisposable
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            _logger.LogError(exception, "Startup restore from backup failed. Local data was left untouched.");
+            _logger.LogError(
+                "Startup restore from backup failed. Local data was left untouched: {Error}",
+                SanitizeError(exception.Message, settings));
         }
     }
 
@@ -176,6 +178,26 @@ public sealed class BackupService : IBackupService, IDisposable
     public void Dispose()
     {
         _disposeCts.Cancel();
+        Task? worker;
+        lock (_sync)
+        {
+            worker = _workerTask;
+        }
+
+        if (worker is not null)
+        {
+            try
+            {
+                if (!worker.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    return;
+                }
+            }
+            catch (AggregateException)
+            {
+            }
+        }
+
         _disposeCts.Dispose();
         _backupGate.Dispose();
         _restoreGate.Dispose();
@@ -268,7 +290,7 @@ public sealed class BackupService : IBackupService, IDisposable
                 }
 
                 bool succeeded = await ExecuteBackupAsync(settings, _disposeCts.Token);
-                if (!succeeded)
+                if (!succeeded && _disposeCts.IsCancellationRequested)
                 {
                     lock (_sync)
                     {
@@ -337,8 +359,8 @@ public sealed class BackupService : IBackupService, IDisposable
         }
         catch (Exception exception)
         {
-            error = exception.Message;
-            _logger.LogError(exception, "Backup creation failed.");
+            error = SanitizeError(exception.Message, settings);
+            _logger.LogError("Backup creation failed: {Error}", error);
         }
         finally
         {
@@ -405,6 +427,7 @@ public sealed class BackupService : IBackupService, IDisposable
             }
 
             bool succeeded = false;
+            bool restored = false;
             string? error = null;
             try
             {
@@ -420,9 +443,22 @@ public sealed class BackupService : IBackupService, IDisposable
                     _backupGate.Release();
                 }
 
+                restored = true;
                 if (restart)
                 {
-                    _restartLauncher.Launch();
+                    try
+                    {
+                        _restartLauncher.Launch();
+                    }
+                    catch (Exception exception)
+                    {
+                        succeeded = true;
+                        error = "The backup was restored, but the application could not be restarted.";
+                        _logger.LogError(
+                            "The backup was restored, but scheduling the application restart failed: {Error}",
+                            SanitizeError(exception.Message, settings));
+                        throw new InvalidOperationException(error, exception);
+                    }
                 }
 
                 succeeded = true;
@@ -434,11 +470,16 @@ public sealed class BackupService : IBackupService, IDisposable
             }
             catch (Exception exception)
             {
+                if (restored && succeeded)
+                {
+                    throw;
+                }
+
                 string message = exception is BadRequestException
                     ? exception.Message
-                    : $"Restore failed: {exception.Message}";
+                    : $"Restore failed: {SanitizeError(exception.Message, settings)}";
                 error = message;
-                _logger.LogError(exception, "Restoring from backup failed.");
+                _logger.LogError("Restoring from backup failed: {Error}", message);
                 throw new InvalidOperationException(message, exception);
             }
             finally
@@ -513,12 +554,16 @@ public sealed class BackupService : IBackupService, IDisposable
             }
 
             await ValidateDatabaseSnapshotAsync(stagedDatabase, cancellationToken);
+            TryDeleteFile(stagedDatabase + "-wal");
+            TryDeleteFile(stagedDatabase + "-shm");
             Directory.CreateDirectory(stagedUploads);
             await UploadsBackup.DownloadAsync(vault, stagedUploads, cancellationToken);
         }
         catch
         {
             TryDeleteFile(stagedDatabase);
+            TryDeleteFile(stagedDatabase + "-wal");
+            TryDeleteFile(stagedDatabase + "-shm");
             TryDeleteDirectory(stagedUploads);
             throw;
         }
@@ -568,7 +613,7 @@ public sealed class BackupService : IBackupService, IDisposable
         }
     }
 
-    private static void ApplyRestoreSwap(
+    internal static void ApplyRestoreSwap(
         string databasePath,
         string stagedDatabase,
         string uploadsDirectory,
@@ -663,6 +708,62 @@ public sealed class BackupService : IBackupService, IDisposable
             }
 
             throw;
+        }
+    }
+
+    private static string SanitizeError(string? message, BackupSettings settings)
+    {
+        string sanitized = (message ?? string.Empty)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Trim();
+        foreach (string secret in EnumerateSecrets(settings))
+        {
+            if (secret.Length < 4)
+            {
+                continue;
+            }
+
+            sanitized = sanitized.Replace(secret, BackupSettings.SecretMask, StringComparison.Ordinal);
+        }
+
+        const int maxLength = 500;
+        return sanitized.Length <= maxLength
+            ? sanitized
+            : sanitized[..maxLength] + "...";
+    }
+
+    private static IEnumerable<string> EnumerateSecrets(BackupSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.EncryptionKey))
+        {
+            yield return settings.EncryptionKey.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.EncryptionPassphrase))
+        {
+            yield return settings.EncryptionPassphrase.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.EncryptionSalt))
+        {
+            yield return settings.EncryptionSalt.Trim();
+        }
+
+        foreach (BackupProviderSettings provider in settings.Providers)
+        {
+            if (!string.IsNullOrWhiteSpace(provider.Token))
+            {
+                yield return provider.Token.Trim();
+            }
+
+            string variable = SettingsCredentialStore.EnvironmentVariableName(
+                BackupProviderCatalog.NormalizeId(provider.Id));
+            string? environmentToken = Environment.GetEnvironmentVariable(variable);
+            if (!string.IsNullOrWhiteSpace(environmentToken))
+            {
+                yield return environmentToken.Trim();
+            }
         }
     }
 

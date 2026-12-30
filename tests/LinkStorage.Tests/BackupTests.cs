@@ -155,6 +155,28 @@ public class BackupTests
         {
             providers = new object[] { new { id = "github" }, new { id = "github" } }
         }, "Duplicate backup provider");
+        await AssertBadSettingsAsync(client, new
+        {
+            providers = new object?[] { null }
+        }, "Invalid backup provider");
+        await AssertBadSettingsAsync(client, new
+        {
+            copies = 1,
+            providers = new object[] { new { id = "local", enabled = true, root = "." } }
+        }, "local provider root");
+        await AssertBadSettingsAsync(client, new
+        {
+            copies = 1,
+            providers = new object[] { new { id = "local", enabled = true, root = factory.UploadsPath } }
+        }, "overlap the uploads directory");
+        await AssertBadSettingsAsync(client, new
+        {
+            copies = 1,
+            providers = new object[]
+            {
+                new { id = "local", enabled = true, root = Path.Combine(factory.UploadsPath, "nested") }
+            }
+        }, "overlap the uploads directory");
         await AssertBadSettingsAsync(client, new { statePath = "bad\0path" }, "statePath");
 
         var clearResponse = await client.PutAsJsonAsync("/api/backup/settings", new
@@ -466,6 +488,119 @@ public class BackupTests
     }
 
     [Fact]
+    public async Task ManualRestore_ReportsRestartFailureDistinctlyAfterRestoringData()
+    {
+        using var context = new BackupTestContext();
+        var launcher = new FakeBackupRestartLauncher
+        {
+            Failure = new InvalidOperationException("cannot start replacement process")
+        };
+        using var factory = new TestAppFactory
+        {
+            ConfigureTestServices = context.ConfigureServices(new AutoAdvanceBackupDelay(context.Clock), launcher)
+        };
+        var client = factory.CreateClient();
+        BackupSettings settings = context.CreateSettings();
+        await SaveSettingsAsync(client, settings);
+        var backups = factory.Services.GetRequiredService<IBackupService>();
+
+        await CreateTagAsync(client, "backup-tag");
+        await WaitForIdleAsync(backups);
+        Assert.True((await GetJsonAsync(client, "/api/backup")).GetProperty("lastBackupSucceeded").GetBoolean());
+
+        await SaveSettingsAsync(client, settings with { Copies = 0 });
+        await CreateTagAsync(client, "local-only");
+        await SaveSettingsAsync(client, settings);
+
+        var restore = await client.PostAsync("/api/backup/restore", content: null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, restore.StatusCode);
+        string error = await restore.Content.ReadAsStringAsync();
+        Assert.Contains("backup was restored, but the application could not be restarted", error);
+        Assert.DoesNotContain("Restore failed", error);
+        Assert.Equal(1, launcher.LaunchCount);
+
+        var tags = await GetJsonAsync(client, "/api/tags");
+        string[] names = tags.EnumerateArray().Select(item => item.GetProperty("name").GetString()!).ToArray();
+        Assert.Contains("backup-tag", names);
+        Assert.DoesNotContain("local-only", names);
+
+        var status = await GetJsonAsync(client, "/api/backup");
+        Assert.True(status.GetProperty("lastRestoreSucceeded").GetBoolean());
+        Assert.Contains(
+            "backup was restored, but the application could not be restarted",
+            status.GetProperty("lastRestoreError").GetString());
+        AssertNoRestoreLeftovers(factory);
+    }
+
+    [Fact]
+    public async Task ApplyRestoreSwap_RollbackRestoresDatabaseWhenUploadsSwapFails()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"linkstorage-swap-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string databasePath = Path.Combine(directory, "linkstorage.db");
+            string stagedDatabase = databasePath + ".restore-token";
+            string uploadsPath = Path.Combine(directory, "uploads");
+            string stagedUploads = uploadsPath + ".restore-token";
+            await File.WriteAllTextAsync(databasePath, "old-database");
+            await File.WriteAllTextAsync(stagedDatabase, "new-database");
+            await File.WriteAllTextAsync(uploadsPath, "obstacle-file");
+
+            Assert.ThrowsAny<IOException>(() => BackupService.ApplyRestoreSwap(
+                databasePath,
+                stagedDatabase,
+                uploadsPath,
+                stagedUploads,
+                "token"));
+
+            Assert.Equal("old-database", await File.ReadAllTextAsync(databasePath));
+            Assert.Equal("new-database", await File.ReadAllTextAsync(stagedDatabase));
+            Assert.False(Directory.Exists(stagedUploads));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CredentialStore_FallsBackToEnvironmentVariable()
+    {
+        const string variableName = "DV_PROVIDER_TESTENV_TOKEN";
+        string? previous = Environment.GetEnvironmentVariable(variableName);
+        try
+        {
+            Environment.SetEnvironmentVariable(variableName, null);
+            var empty = new SettingsCredentialStore(new BackupSettings
+            {
+                Providers =
+                [
+                    new BackupProviderSettings { Id = "testenv", Enabled = true }
+                ]
+            });
+            Assert.Null(await empty.GetAsync(variableName));
+
+            Environment.SetEnvironmentVariable(variableName, "environment-token");
+            Assert.Equal("environment-token", await empty.GetAsync(variableName));
+
+            var configured = new SettingsCredentialStore(new BackupSettings
+            {
+                Providers =
+                [
+                    new BackupProviderSettings { Id = "testenv", Enabled = true, Token = "settings-token" }
+                ]
+            });
+            Assert.Equal("settings-token", await configured.GetAsync(variableName));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variableName, previous);
+        }
+    }
+
+    [Fact]
     public async Task StartupRestore_RestoresDatabaseAndUploads_WhenLocalStorageIsEmpty()
     {
         byte[] uploadBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -580,7 +715,7 @@ public class BackupTests
     }
 
     [Fact]
-    public async Task Backup_FailureIsReportedAndNextChangeRetries()
+    public async Task Backup_FailureIsReportedAndRetriesAfterThrottleInterval()
     {
         using var context = new BackupTestContext();
         SwitchableVaultFactory? switchable = null;
@@ -589,25 +724,32 @@ public class BackupTests
             switchable = new SwitchableVaultFactory(inner);
             return switchable;
         };
+        var delay = new ManualBackupDelay(context.Clock);
         using var factory = new TestAppFactory
         {
-            ConfigureTestServices = context.ConfigureServices(new AutoAdvanceBackupDelay(context.Clock))
+            ConfigureTestServices = context.ConfigureServices(delay)
         };
         var client = factory.CreateClient();
-        BackupSettings settings = context.CreateSettings();
+        BackupSettings settings = context.CreateSettings(throttleIntervalMinutes: 10);
         await SaveSettingsAsync(client, settings);
         var backups = factory.Services.GetRequiredService<IBackupService>();
 
         switchable!.Fail = true;
+        switchable.Message = $"vault unavailable for token {settings.Providers[0].Token}";
         await CreateTagAsync(client, "failed");
-        await WaitForIdleAsync(backups);
+        TimeSpan retryDelay = await delay.WaitForRequestAsync(0, TimeoutToken());
+        Assert.Equal(TimeSpan.FromMinutes(10), retryDelay);
+
         var failedStatus = await GetJsonAsync(client, "/api/backup");
         Assert.False(failedStatus.GetProperty("lastBackupSucceeded").GetBoolean());
-        Assert.Contains("vault unavailable", failedStatus.GetProperty("lastBackupError").GetString());
+        string backupError = failedStatus.GetProperty("lastBackupError").GetString()!;
+        Assert.Contains("vault unavailable", backupError);
+        Assert.DoesNotContain("gh-token-secret", backupError);
+        Assert.Contains(BackupSettings.SecretMask, backupError);
         Assert.True(failedStatus.GetProperty("pendingChanges").GetBoolean());
 
         switchable.Fail = false;
-        await CreateTagAsync(client, "recovered");
+        delay.Complete(0);
         await WaitForIdleAsync(backups);
         var recoveredStatus = await GetJsonAsync(client, "/api/backup");
         Assert.True(recoveredStatus.GetProperty("lastBackupSucceeded").GetBoolean());
@@ -616,16 +758,24 @@ public class BackupTests
 
         var vault = await ReadVaultAsync(context, settings);
         Assert.Contains("failed", ReadTags(await ReadDatabaseFromVaultAsync(vault)));
+
+        await CreateTagAsync(client, "recovered");
+        TimeSpan nextDelay = await delay.WaitForRequestAsync(1, TimeoutToken());
+        Assert.Equal(TimeSpan.FromMinutes(10), nextDelay);
+        delay.Complete(1);
+        await WaitForIdleAsync(backups);
+        vault = await ReadVaultAsync(context, settings);
         Assert.Contains("recovered", ReadTags(await ReadDatabaseFromVaultAsync(vault)));
     }
 
     [Fact]
-    public async Task Backup_FailsWhenNoProviderIsAvailable()
+    public async Task Backup_FailsWhenNoProviderIsAvailableAndRecoversOnRetry()
     {
         using var context = new BackupTestContext();
+        var delay = new ManualBackupDelay(context.Clock);
         using var factory = new TestAppFactory
         {
-            ConfigureTestServices = context.ConfigureServices(new AutoAdvanceBackupDelay(context.Clock))
+            ConfigureTestServices = context.ConfigureServices(delay)
         };
         var client = factory.CreateClient();
         BackupSettings settings = context.CreateSettings();
@@ -635,20 +785,22 @@ public class BackupTests
         context.Harness.Provider(BackupProviderCatalog.GitHub).ListFailureHook =
             _ => new IOException("provider down");
         await CreateTagAsync(client, "unavailable");
-        await WaitForIdleAsync(backups);
+        await delay.WaitForRequestAsync(0, TimeoutToken());
 
         var status = await GetJsonAsync(client, "/api/backup");
         Assert.False(status.GetProperty("lastBackupSucceeded").GetBoolean());
         Assert.Contains(
             "No backup storage provider is available",
             status.GetProperty("lastBackupError").GetString());
+        Assert.True(status.GetProperty("pendingChanges").GetBoolean());
 
         context.Harness.Provider(BackupProviderCatalog.GitHub).ListFailureHook = null;
-        await CreateTagAsync(client, "available");
+        delay.Complete(0);
         await WaitForIdleAsync(backups);
         var recovered = await GetJsonAsync(client, "/api/backup");
         Assert.True(recovered.GetProperty("lastBackupSucceeded").GetBoolean());
         Assert.Equal(JsonValueKind.Null, recovered.GetProperty("lastBackupError").ValueKind);
+        Assert.False(recovered.GetProperty("pendingChanges").GetBoolean());
     }
 
     [Fact]

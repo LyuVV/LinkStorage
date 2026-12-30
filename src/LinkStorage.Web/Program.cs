@@ -12,6 +12,12 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
+if (BackupRestartHelper.TryGetJobPath(args, out string restartJobPath))
+{
+    Environment.ExitCode = await BackupRestartHelper.RunAsync(restartJobPath);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Configuration.AddJsonFile("profession-schemas.json", optional: false, reloadOnChange: true);

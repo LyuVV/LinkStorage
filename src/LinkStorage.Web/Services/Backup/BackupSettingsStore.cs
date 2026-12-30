@@ -1,4 +1,6 @@
 using System.Text.Json;
+using LinkStorage.Web.Options;
+using Microsoft.Extensions.Options;
 
 namespace LinkStorage.Web.Services.Backup;
 
@@ -12,11 +14,16 @@ public sealed class BackupSettingsStore
     private readonly object _sync = new();
     private readonly string _filePath;
     private readonly string _contentRootPath;
+    private readonly UploadOptions _uploadOptions;
     private BackupSettings? _current;
 
-    public BackupSettingsStore(IWebHostEnvironment environment, IConfiguration configuration)
+    public BackupSettingsStore(
+        IWebHostEnvironment environment,
+        IConfiguration configuration,
+        IOptions<UploadOptions> uploadOptions)
     {
         _contentRootPath = environment.ContentRootPath;
+        _uploadOptions = uploadOptions.Value;
         string? configured = configuration["Backup:SettingsFilePath"];
         _filePath = string.IsNullOrWhiteSpace(configured)
             ? Path.Combine(_contentRootPath, "backup-settings.json")
@@ -199,8 +206,13 @@ public sealed class BackupSettingsStore
         Dictionary<string, BackupProviderInput> inputById = new(StringComparer.OrdinalIgnoreCase);
         if (inputs is not null)
         {
-            foreach (BackupProviderInput input in inputs)
+            foreach (BackupProviderInput? input in inputs)
             {
+                if (input is null)
+                {
+                    throw new BadRequestException("Invalid backup provider entry.");
+                }
+
                 string id = BackupProviderCatalog.NormalizeId(input.Id);
                 if (!BackupProviderCatalog.IsKnown(id))
                 {
@@ -307,8 +319,13 @@ public sealed class BackupSettingsStore
         Dictionary<string, BackupProviderSettings> storedProviders = new(StringComparer.OrdinalIgnoreCase);
         if (stored.Providers is not null)
         {
-            foreach (BackupProviderSettings provider in stored.Providers)
+            foreach (BackupProviderSettings? provider in stored.Providers)
             {
+                if (provider is null)
+                {
+                    continue;
+                }
+
                 string id = BackupProviderCatalog.NormalizeId(provider.Id);
                 if (BackupProviderCatalog.IsKnown(id))
                 {
@@ -377,7 +394,42 @@ public sealed class BackupSettingsStore
         {
             throw new BadRequestException("The local provider root must be a folder, not a drive root.");
         }
+
+        string contentRoot = Path.GetFullPath(_contentRootPath);
+        if (IsSameOrAncestor(fullPath, contentRoot))
+        {
+            throw new BadRequestException(
+                "The local provider root must be a dedicated folder and cannot be the application directory or one of its parent folders.");
+        }
+
+        string uploadsPath = Path.GetFullPath(_uploadOptions.Directory, contentRoot);
+        if (IsSameOrAncestor(fullPath, uploadsPath) || IsSameOrAncestor(uploadsPath, fullPath))
+        {
+            throw new BadRequestException(
+                "The local provider root cannot overlap the uploads directory.");
+        }
     }
+
+    private static bool IsSameOrAncestor(string candidate, string target)
+    {
+        string normalizedCandidate = NormalizeForComparison(candidate);
+        string normalizedTarget = NormalizeForComparison(target);
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (string.Equals(normalizedCandidate, normalizedTarget, comparison))
+        {
+            return true;
+        }
+
+        string prefix = normalizedCandidate.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedCandidate
+            : normalizedCandidate + Path.DirectorySeparatorChar;
+        return normalizedTarget.StartsWith(prefix, comparison);
+    }
+
+    private static string NormalizeForComparison(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     private string NormalizePath(string? input, string current, string name)
     {

@@ -212,7 +212,7 @@ internal sealed class SettingsCredentialStore : ICredentialStore
         return ValueTask.FromResult(Environment.GetEnvironmentVariable(name));
     }
 
-    private static string EnvironmentVariableName(string providerId)
+    internal static string EnvironmentVariableName(string providerId)
     {
         var builder = new StringBuilder("DV_PROVIDER_");
         foreach (char c in providerId)

@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="LinkStorage.Tests" />
     <ProjectReference Include="..\LinkStorage.Updater\LinkStorage.Updater.csproj" ReferenceOutputAssembly="false" />
     <Content Update="profession-schemas.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Folder Include="wwwroot\uploads\" />

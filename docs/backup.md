@@ -22,7 +22,7 @@ Supported providers:
 
 - `github`: `root` is the folder inside the repository, `token` is a personal access token with repository `Contents` read/write access, and `settings` contains `Owner`, `Repo` and optional `Branch` (default `main`).
 - `yandex`: `root` is the folder on Yandex Disk (for example `/LinkStorage`), and `token` is a Yandex OAuth token.
-- `local`: `root` is a dedicated writable folder on the local file system, absolute (`R:\Temp\LSback`) or relative to the application content root (not a drive root; default `.vault/local`, ignored by Git). It stores encrypted vault objects in that folder, recursively lists everything under it, and is useful for tests or local backups; no token is needed.
+- `local`: `root` is a dedicated writable folder on the local file system, absolute (`R:\Temp\LSback`) or relative to the application content root (default `.vault/local`, ignored by Git). It cannot be a drive root, the application content root or one of its parents, and it must not contain or be contained by the uploads directory because the vault would then include its own files in upload backups. It stores encrypted vault objects in that folder, recursively lists everything under it, and is useful for tests or local backups; no token is needed.
 
 When a provider `token` is empty, the matching environment variable is used instead: `DV_PROVIDER_GITHUB_TOKEN` or `DV_PROVIDER_YANDEX_TOKEN`. A 32-byte master key can be generated with:
 
@@ -39,7 +39,7 @@ DistributedVault writes use asynchronous replication with last-write-wins confli
 
 ## Backup triggers and throttling
 
-Data changes saved through the API and image or photo uploads and deletions mark pending changes. The first pending change triggers a backup immediately; later backups are throttled to at most one per `throttleIntervalMinutes`. Changes made while a backup is waiting or running are included in the next allowed backup. There is no periodic remote pull: the vault is read during startup restore and manual restore (and vault metadata is synced before each backup).
+Data changes saved through the API and image or photo uploads and deletions mark pending changes. The first pending change triggers a backup immediately; later backups are throttled to at most one per `throttleIntervalMinutes`. Changes made while a backup is waiting or running are included in the next allowed backup. If a backup fails, pending changes remain queued and the backup retries automatically after the throttle interval until it succeeds or backups are disabled. There is no periodic remote pull: the vault is read during startup restore and manual restore (and vault metadata is synced before each backup).
 
 ## Startup restore
 
@@ -47,7 +47,7 @@ When backups are enabled and the local SQLite database is missing or has no cont
 
 ## Manual restore
 
-`POST /api/backup/restore` downloads the latest `linkstorage.db` snapshot and uploads from the vault into temporary staging locations, then replaces the local database and uploads folder. Files are swapped with rollback on failure so a failed restore keeps the existing local data intact. After a successful restore, the application restarts itself with the same command-line arguments and working directory after `Backup:RestartDelayMilliseconds`. A failed restore returns `400` with an error message and does not restart the app.
+`POST /api/backup/restore` downloads the latest `linkstorage.db` snapshot and uploads from the vault into temporary staging locations, then replaces the local database and uploads folder. Files are swapped with rollback on failure so a failed restore keeps the existing local data intact. After a successful restore, the application schedules shutdown after `Backup:RestartDelayMilliseconds` and starts a restart helper with the same executable, command-line arguments and working directory. The helper waits (up to `Backup:RestartWaitTimeoutMilliseconds`, default `60000`) for the old process to exit before starting the new instance, avoiding a port and file lock race. A failed restore returns `400` with an error message and does not restart the app. If the data was restored but the restart helper could not be scheduled, the response is `400` with a distinct "backup was restored, but the application could not be restarted" error, `lastRestoreSucceeded` is `true` and `lastRestoreError` reports the restart failure.
 
 The vault tracks the latest state of each path; manual restore replaces the entire local uploads folder with the vault contents, so local changes made after the last successful backup are lost.
 

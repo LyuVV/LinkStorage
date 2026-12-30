@@ -1,6 +1,9 @@
 using System.Text.Json;
+using LinkStorage.Web.Options;
+using LinkStorage.Web.Services;
 using LinkStorage.Web.Services.Backup;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace LinkStorage.Tests;
 
@@ -167,6 +170,71 @@ public class BackupSettingsStoreTests
         Assert.False(BackupProviderCatalog.IsKnown("dropbox"));
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("wwwroot/uploads")]
+    [InlineData("wwwroot/uploads/nested")]
+    [InlineData("wwwroot")]
+    public void Save_RejectsLocalRootOverlappingApplicationOrUploads(string root)
+    {
+        string directory = CreateDirectory();
+        try
+        {
+            BackupSettingsStore store = CreateStore(directory);
+            var input = new BackupSettingsInput(
+                Copies: 1,
+                ThrottleIntervalMinutes: null,
+                VaultId: null,
+                StatePath: null,
+                PendingWritesPath: null,
+                StagingPath: null,
+                EncryptionKey: BackupTestContext.ValidKey,
+                EncryptionPassphrase: null,
+                EncryptionSalt: null,
+                Providers:
+                [
+                    new BackupProviderInput("local", true, root, null, null)
+                ]);
+
+            var exception = Assert.Throws<BadRequestException>(() => store.Save(input));
+
+            Assert.Contains("local provider root", exception.Message);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Save_RejectsNullProviderEntry()
+    {
+        string directory = CreateDirectory();
+        try
+        {
+            BackupSettingsStore store = CreateStore(directory);
+            var input = new BackupSettingsInput(
+                Copies: 0,
+                ThrottleIntervalMinutes: null,
+                VaultId: null,
+                StatePath: null,
+                PendingWritesPath: null,
+                StagingPath: null,
+                EncryptionKey: null,
+                EncryptionPassphrase: null,
+                EncryptionSalt: null,
+                Providers: new BackupProviderInput[] { null! });
+
+            var exception = Assert.Throws<BadRequestException>(() => store.Save(input));
+
+            Assert.Contains("Invalid backup provider", exception.Message);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static BackupSettingsStore CreateStore(string directory)
     {
         IConfiguration configuration = new ConfigurationBuilder()
@@ -175,7 +243,8 @@ public class BackupSettingsStoreTests
                 ["Backup:SettingsFilePath"] = "backup-settings.json"
             })
             .Build();
-        return new BackupSettingsStore(new TestWebHostEnvironment(directory), configuration);
+        var uploadOptions = Options.Create(new UploadOptions());
+        return new BackupSettingsStore(new TestWebHostEnvironment(directory), configuration, uploadOptions);
     }
 
     private static string CreateDirectory()
