@@ -6,6 +6,7 @@ using LinkStorage.Web.Data;
 using LinkStorage.Web.Endpoints;
 using LinkStorage.Web.Options;
 using LinkStorage.Web.Services;
+using LinkStorage.Web.Services.Backup;
 using LinkStorage.Web.Services.Updates;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
@@ -15,8 +16,17 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Configuration.AddJsonFile("profession-schemas.json", optional: false, reloadOnChange: true);
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddSingleton<BackupSettingsStore>();
+builder.Services.AddSingleton<IBackupVaultFactory, DistributedVaultConnectionFactory>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IBackupDelay, SystemBackupDelay>();
+builder.Services.AddSingleton<IBackupRestartLauncher, BackupRestartLauncher>();
+builder.Services.AddSingleton<IBackupService, BackupService>();
+builder.Services.AddSingleton<BackupChangeInterceptor>();
+
+builder.Services.AddDbContext<AppDbContext>((serviceProvider, options) =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("Default"))
+        .AddInterceptors(serviceProvider.GetRequiredService<BackupChangeInterceptor>()));
 builder.Services.AddScoped<ILinkSearch, LinkSearch>();
 builder.Services.AddScoped<IPersonSearch, PersonSearch>();
 builder.Services.AddScoped<IPersonFilter, PersonFilter>();
@@ -47,6 +57,8 @@ builder.Services.AddSingleton<IUpdateService>(serviceProvider => serviceProvider
 builder.Services.AddHostedService<UpdateBackgroundService>();
 
 var app = builder.Build();
+
+await app.Services.GetRequiredService<IBackupService>().TryRestoreOnStartupAsync();
 
 using (var scope = app.Services.CreateScope())
 {
@@ -87,6 +99,7 @@ app.MapReadingListEndpoints();
 app.MapSearchEndpoints();
 app.MapHealthEndpoints();
 app.MapUpdateEndpoints();
+app.MapBackupEndpoints();
 app.MapFallbackToFile("index.html");
 
 app.Run();

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LinkStorage.Web.Services.Backup;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -16,6 +17,8 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
         Path.GetTempPath(), $"linkstorage-webroot-{Guid.NewGuid():N}");
     private readonly string _updateSettingsPath = Path.Combine(
         Path.GetTempPath(), $"linkstorage-update-settings-{Guid.NewGuid():N}.json");
+    private readonly string _backupSettingsPath = Path.Combine(
+        Path.GetTempPath(), $"linkstorage-backup-settings-{Guid.NewGuid():N}.json");
     private readonly string _uploadsPath;
 
     public TestAppFactory()
@@ -26,6 +29,19 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
     }
 
     public Action<IServiceCollection>? ConfigureTestServices { get; init; }
+
+    public string DatabasePath => _databasePath;
+
+    public string UploadsPath => _uploadsPath;
+
+    public string BackupSettingsPath => _backupSettingsPath;
+
+    public void WriteBackupSettings(BackupSettings settings)
+    {
+        File.WriteAllText(
+            _backupSettingsPath,
+            JsonSerializer.Serialize(settings, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
 
     public void WriteUpdateSettings(
         string checkMode,
@@ -55,7 +71,9 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
                 ["SeedSampleData"] = "false",
                 ["Uploads:Directory"] = _uploadsPath,
                 ["UpdateSettings:FilePath"] = _updateSettingsPath,
-                ["UpdateSettings:RestartDelayMilliseconds"] = "1"
+                ["UpdateSettings:RestartDelayMilliseconds"] = "1",
+                ["Backup:SettingsFilePath"] = _backupSettingsPath,
+                ["Backup:RestartDelayMilliseconds"] = "1"
             }));
         if (ConfigureTestServices is not null)
         {
@@ -75,6 +93,7 @@ public sealed class TestAppFactory : WebApplicationFactory<Program>
             }
 
             File.Delete(_updateSettingsPath);
+            File.Delete(_backupSettingsPath);
             if (Directory.Exists(_webRootPath))
             {
                 Directory.Delete(_webRootPath, recursive: true);

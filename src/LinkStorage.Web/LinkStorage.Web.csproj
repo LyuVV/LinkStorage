@@ -11,6 +11,9 @@
   <ItemGroup>
     <PackageReference Include="AppUp" Version="3.0.0" />
     <PackageReference Include="AppUp.GitHub" Version="3.0.0" />
+    <PackageReference Include="DistributedVault.Engine" Version="0.4.0" />
+    <PackageReference Include="DistributedVault.Providers.GitHub" Version="0.4.0" />
+    <PackageReference Include="DistributedVault.Providers.Yandex" Version="0.4.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.7" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.7">

@@ -15,6 +15,7 @@
 | Profession schemas | `GET /api/professions` lists required attributes per profession from `profession-schemas.json` at runtime |
 | People import | `POST /api/import/people` accepts a person object or an array; idempotent on last name, first name and birth date |
 | Updates | `GET /api/updates`, `PUT /api/updates/settings`, `POST /api/updates/check`, `POST /api/updates/download`, `POST /api/updates/install` |
+| Backups | `GET /api/backup`, `PUT /api/backup/settings`, `POST /api/backup/restore` |
 
 ## Search
 
@@ -36,3 +37,7 @@ The same parameters work on `GET /api/people/search`. In the UI, use **Add filte
 ## Updates
 
 Update status and settings responses are documented in [Updates and Releases](updates.md). Settings validation accepts check modes `manual`, `startup` and `interval`, an interval from 1 to 10080 minutes, and an optional download folder path.
+
+## Backups
+
+Backup status, settings and restore behavior are documented in [Backups](backup.md). `GET /api/backup` returns the enabled flag, masked settings and the last backup/restore results; `PUT /api/backup/settings` validates and saves settings; `POST /api/backup/restore` restores the latest backup and restarts the app, returning `400` with an error message when restore fails.

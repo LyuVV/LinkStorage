@@ -18,6 +18,7 @@ LinkStorage ranks search results with BM25 (titles weighted higher), converts `#
 - People with fixed biographical fields, flexible JSON professions, dynamic attribute filters and card/list views.
 - Reading lists with read/unread progress, bulk mark-all-read and reset actions.
 - Settings page with configurable update checks, browser notifications, a download folder and a top-bar new-version notice.
+- Optional distributed backups of the SQLite database and uploads to GitHub and/or Yandex Disk through DistributedVault, with throttled change-triggered backups, startup restore into empty storage and manual restore with restart.
 - Server connection status indicator in the top-right corner of the top bar (green when connected, red when unavailable).
 - Icon-first controls with `title`/`aria-label` labels, a dark Material-style theme and a Windows application icon.
 
@@ -27,7 +28,7 @@ LinkStorage ranks search results with BM25 (titles weighted higher), converts `#
 - Windows x64 for the published self-contained release and update installer.
 - `dotnet-ef` 10.x (optional) to create or apply migrations manually: `dotnet tool install --global dotnet-ef --version 10.0.7`.
 
-Third-party packages: `Microsoft.EntityFrameworkCore.Sqlite`, `SQLitePCLRaw.bundle_e_sqlite3`, `AppUp`, `AppUp.GitHub`, `System.CommandLine`; tests use `xunit`, `Microsoft.AspNetCore.Mvc.Testing`, `coverlet.collector` and `Microsoft.NET.Test.Sdk`.
+Third-party packages: `Microsoft.EntityFrameworkCore.Sqlite`, `SQLitePCLRaw.bundle_e_sqlite3`, `AppUp`, `AppUp.GitHub`, `System.CommandLine`, `DistributedVault.Engine`, `DistributedVault.Providers.GitHub`, `DistributedVault.Providers.Yandex`; tests use `xunit`, `Microsoft.AspNetCore.Mvc.Testing`, `coverlet.collector`, `Microsoft.NET.Test.Sdk` and `DistributedVault.Providers.InMemory`.
 
 ## Installation
 
@@ -52,7 +53,7 @@ Open <http://localhost:5000> (or the URL printed in the console). Migrations run
 
 ## Configuration
 
-Settings live in `src/LinkStorage.Web/appsettings.json`, and profession validation rules live in `src/LinkStorage.Web/profession-schemas.json`. See [Configuration](docs/configuration.md) for all keys, user update settings and schema rules. Endpoint and filter references are in [API](docs/api.md).
+Settings live in `src/LinkStorage.Web/appsettings.json`, and profession validation rules live in `src/LinkStorage.Web/profession-schemas.json`. See [Configuration](docs/configuration.md) for all keys, user update and backup settings and schema rules. Endpoint and filter references are in [API](docs/api.md), and backup setup and restore behavior are in [Backups](docs/backup.md).
 
 ## Build & run
 
@@ -79,13 +80,14 @@ docs/                     Configuration, API and update guides
 
 - The web UI is plain HTML, CSS and JavaScript and needs no Node.js build step.
 - Update installation targets Windows x64 and replaces files in the application folder; keep it in a writable directory.
-- No secrets are stored in configuration; provide the optional GitHub token through `APPUP_GITHUB_TOKEN`.
+- No secrets are stored in `appsettings.json`; provide the optional GitHub update token through `APPUP_GITHUB_TOKEN`. Backup provider tokens and encryption keys are stored in the gitignored `backup-settings.json` file managed by the Settings API, or supplied through provider environment variables.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md)
 - [API](docs/api.md)
 - [Updates and Releases](docs/updates.md)
+- [Backups](docs/backup.md)
 
 ## License
 

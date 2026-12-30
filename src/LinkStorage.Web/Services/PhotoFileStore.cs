@@ -1,11 +1,15 @@
 using LinkStorage.Web.Options;
+using LinkStorage.Web.Services.Backup;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Hosting;
 
 namespace LinkStorage.Web.Services;
 
-public sealed class PhotoFileStore(IOptions<UploadOptions> options, IWebHostEnvironment environment)
+public sealed class PhotoFileStore(
+    IOptions<UploadOptions> options,
+    IWebHostEnvironment environment,
+    IBackupService backups)
 {
     private const string UrlPrefix = "/uploads/";
     private readonly UploadOptions _options = options.Value;
@@ -30,6 +34,7 @@ public sealed class PhotoFileStore(IOptions<UploadOptions> options, IWebHostEnvi
         var fullPath = Path.Combine(directory, filename);
         await using var stream = File.Create(fullPath);
         await file.CopyToAsync(stream, cancellationToken);
+        backups.NotifyChanged();
         return UrlPrefix + filename;
     }
 
@@ -50,6 +55,7 @@ public sealed class PhotoFileStore(IOptions<UploadOptions> options, IWebHostEnvi
         if (File.Exists(fullPath))
         {
             File.Delete(fullPath);
+            backups.NotifyChanged();
         }
     }
 }
